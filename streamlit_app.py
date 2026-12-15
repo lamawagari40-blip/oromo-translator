@@ -185,6 +185,10 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         for wid, w in vocab.id2word.items():
             if re.search(r"[\u1200-\u137F]", w):
                 banned_ids.append(wid)
+    elif tgt_lang == "om":
+        for wid, w in vocab.id2word.items():
+            if re.search(r"[\u1200-\u137F]", w):
+                banned_ids.append(wid)
     
     with torch.no_grad():
         encoder_outputs, hidden = model.encoder(src_tensor)
