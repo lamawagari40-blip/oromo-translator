@@ -1,12 +1,13 @@
-import streamlit as st
+import os
+import re
+import json
+import pickle
+import time
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import pickle
-import re
-import json
-import time
 from huggingface_hub import hf_hub_download
+import streamlit as st
 
 # --- 1. PAGE CONFIGURATION ---
 st.set_page_config(
@@ -21,110 +22,23 @@ st.set_page_config(
     },
 )
 
-# --- 2. CUSTOM CSS ---
-st.markdown("""
-    <style>
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-    header {visibility: hidden;}
-    .stApp { background-color: #0E1117 !important; }
-    .block-container { padding-top: 4.2rem !important; }
+# --- 2. LOAD EXTERNAL CSS + HTML FILES ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-    /* Title */
-    .title-text {
-        font-size: 3.5rem !important;
-        font-weight: 900 !important;
-        background: -webkit-linear-gradient(45deg, #006633, #FFCC00);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        text-align: center;
-        margin-bottom: 0px;
-    }
-    .welcome-text {
-        text-align: center;
-        font-size: 1.4rem;
-        font-weight: 600;
-        color: #CE1126;
-        margin-bottom: 5px;
-    }
-    .subtitle-text {
-        text-align: center;
-        font-size: 1rem;
-        color: #A0AAB2;
-        margin-bottom: 30px;
-    }
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
 
-    /* Primary Translate button */
-    .stButton>button[kind="primary"] {
-        width: 100%;
-        background: linear-gradient(90deg, #006633 0%, #FFCC00 50%, #CE1126 100%);
-        color: white;
-        font-weight: 800;
-        font-size: 1.1rem;
-        border-radius: 10px;
-        padding: 0.7rem 1rem;
-        border: none;
-        transition: all 0.3s ease;
-    }
-    .stButton>button[kind="primary"]:hover {
-        transform: scale(1.02);
-        box-shadow: 0px 6px 20px rgba(255, 204, 0, 0.4);
-    }
+css = read_text(os.path.join(BASE_DIR, "style.css"))
+if css:
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
-    /* Secondary Swap / Clear buttons */
-    .stButton>button[kind="secondary"] {
-        width: 100%;
-        background-color: #1E293B !important;
-        color: #E2E8F0 !important;
-        border: 1px solid #334155 !important;
-        font-weight: 600 !important;
-        font-size: 0.95rem !important;
-        border-radius: 8px !important;
-        padding: 0.45rem 0.8rem !important;
-    }
-    .stButton>button[kind="secondary"]:hover {
-        background-color: #334155 !important;
-        border-color: #64748B !important;
-    }
-
-    /* Fixed TOP-RIGHT Menu popover */
-    div[data-testid="stPopover"] {
-        position: fixed !important;
-        top: 14px !important;
-        right: 18px !important;
-        z-index: 999999 !important;
-    }
-    div[data-testid="stPopover"] button {
-        background-color: #1E293B !important;
-        color: #E2E8F0 !important;
-        border: 1px solid #334155 !important;
-        border-radius: 8px !important;
-        font-weight: 700 !important;
-        padding: 0.35rem 0.75rem !important;
-    }
-
-    /* Popover panel width */
-    div[data-testid="stPopoverBody"] {
-        width: 360px !important;
-        max-height: 75vh !important;
-        overflow-y: auto !important;
-    }
-
-    /* Recent translations cards */
-    .recent-item {
-        background: #1E293B;
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin-bottom: 8px;
-        font-size: 0.86rem;
-    }
-    .recent-dir { color: #38bdf8; font-weight: 700; font-size: 0.78rem; }
-    .recent-conf { color: #94a3b8; font-size: 0.75rem; float: right; }
-    .recent-in { color: #cbd5e1; margin-top: 4px; }
-    .recent-out { color: #86efac; font-weight: 600; margin-top: 2px; }
-    </style>
-""", unsafe_allow_html=True)
+hero_html   = read_text(os.path.join(BASE_DIR, "static", "hero.html"))
+about_html  = read_text(os.path.join(BASE_DIR, "static", "about.html"))
+footer_html = read_text(os.path.join(BASE_DIR, "static", "footer.html"))
 
 # ============================================================
 # 3. MODEL CLASSES
@@ -231,19 +145,16 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     clean_input = re.sub(r"[^\w\s]", "", clean_input)
     clean_input = re.sub(r"\s+", " ", clean_input).strip()
 
-    # Try 1: Exact
     lookup_key = f"{src_lang}|{tgt_lang}|{clean_input}"
     if lookup_key in HYBRID_DB:
         return HYBRID_DB[lookup_key], 100.0
 
-    # Try 2: No articles
     clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input)
     clean_no_art = re.sub(r"\s+", " ", clean_no_art).strip()
     lookup_key_no_art = f"{src_lang}|{tgt_lang}|{clean_no_art}"
     if lookup_key_no_art in HYBRID_DB:
         return HYBRID_DB[lookup_key_no_art], 100.0
 
-    # Try 3: Fuzzy greeting
     if src_lang == "om":
         if clean_input.startswith("akkam") or "nagaa" in clean_input or "baga nagaan" in clean_input:
             if tgt_lang == "am":
@@ -251,7 +162,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
             elif tgt_lang == "en":
                 return "How are you? / Welcome.", 100.0
 
-    # Neural fallback
     reversed_words = list(reversed(sentence.split()))
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(device)
@@ -340,11 +250,10 @@ def add_recent(src, tgt, inp, out, conf):
         "conf": round(float(conf), 1),
         "time": time.strftime("%H:%M:%S"),
     })
-    # keep last 15
     st.session_state["recent_translations"] = hist[:15]
 
 # ============================================================
-# 7. TOP-RIGHT VERTICAL MENU (top-to-down)
+# 7. TOP-RIGHT VERTICAL MENU (uses about.html)
 # ============================================================
 def render_menu():
     if not hasattr(st, "popover"):
@@ -355,22 +264,11 @@ def render_menu():
         _menu_body()
 
 def _menu_body():
-    # Vertical top-to-down sections (expanders stacked vertically)
     with st.expander("ℹ️ About App", expanded=False):
-        st.markdown("""
-**Saiko — Trilingual Machine Translation**
-
-**Afaan Oromoo ↔ Amharic ↔ English** · 6 directions · one model
-
-- Built from scratch — 100% custom PyTorch, no pre-trained weights
-- **81,391,188** trainable parameters
-- **50,004** custom word-level vocabulary
-- Hybrid engine: **42,739**-entry canonical dictionary + neural fallback
-- Dictionary hit → **100.0%** confidence
-- Unseen sentence → neural fallback (~16–32% confidence)
-
-**Author:** Lema Wagari · Jimma University ECE · EAII AI Intern
-""")
+        if about_html:
+            st.markdown(about_html, unsafe_allow_html=True)
+        else:
+            st.markdown("Saiko — 81,391,188 params · 50,004 vocab · 42,739 dictionary")
 
     with st.expander("🕘 Recent Translate", expanded=False):
         hist = st.session_state.get("recent_translations", [])
@@ -419,27 +317,25 @@ def _menu_body():
 2. Type a sentence
 3. Click **Translate 🚀**
 4. Read **Confidence**:
-   - **100.0%** → dictionary hit (verified)
-   - **~16–32%** → neural fallback (model still training)
+   - **100.0%** → dictionary hit
+   - **~16–32%** → neural fallback
 5. Use **⇄ Swap** to flip direction, **🗑 Clear** to reset
-
-If output says *"Model is still training"* → neural result was rejected as low-quality.
 """)
 
 # ============================================================
-# 8. RENDER TOP-RIGHT MENU
+# 8. RENDER MENU + HERO
 # ============================================================
 render_menu()
 
-# ============================================================
-# 9. TITLE
-# ============================================================
-st.markdown('<h1 class="title-text">🌳 Saiko</h1>', unsafe_allow_html=True)
-st.markdown('<p class="welcome-text">Baga Nagaan Dhuftan!</p>', unsafe_allow_html=True)
-st.markdown('<p class="subtitle-text">Trilingual Machine Translation</p>', unsafe_allow_html=True)
+if hero_html:
+    st.markdown(hero_html, unsafe_allow_html=True)
+else:
+    st.markdown('<h1 class="title-text">🌳 Saiko</h1>', unsafe_allow_html=True)
+    st.markdown('<p class="welcome-text">Baga Nagaan Dhuftan!</p>', unsafe_allow_html=True)
+    st.markdown('<p class="subtitle-text">Trilingual Machine Translation</p>', unsafe_allow_html=True)
 
 # ============================================================
-# 10. LOAD MODEL
+# 9. LOAD MODEL
 # ============================================================
 try:
     model, vocab = load_model()
@@ -448,7 +344,7 @@ except Exception as e:
     model, vocab = None, None
 
 # ============================================================
-# 11. MAIN TRANSLATION UI (no Quick examples)
+# 10. MAIN TRANSLATION UI
 # ============================================================
 col1, col2 = st.columns(2)
 with col1:
@@ -456,7 +352,6 @@ with col1:
 with col2:
     tgt = st.selectbox("To", LANGS, format_func=lambda x: LANG_NAME[x], key="tgt")
 
-# Small swap / clear row
 s1, s2 = st.columns([1, 1])
 with s1:
     st.button("⇄ Swap Languages", on_click=swap_langs, use_container_width=True, type="secondary")
@@ -479,11 +374,14 @@ if st.button("Translate 🚀", type="primary"):
                 result, confidence = translate(model, vocab, text, src, tgt)
                 st.success(result)
                 st.caption(f"Confidence: {confidence:.1f}%")
-
-                # record in Recent Translate
                 add_recent(src, tgt, text, result, confidence)
-
                 with st.expander("📋 Copy output"):
                     st.code(result, language=None)
             except Exception as e:
                 st.error(f"Translation error: {e}")
+
+# ============================================================
+# 11. FOOTER (from static/footer.html)
+# ============================================================
+if footer_html:
+    st.markdown(footer_html, unsafe_allow_html=True)
