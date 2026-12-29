@@ -1,0 +1,21 @@
+# Preprocessing configuration
+raw_dir: 1_data/raw
+cleaned_dir: 1_data/cleaned
+splits_dir: 1_data/splits
+meta_dir: 2_preprocess/metadata
+
+# Cleaning thresholds (from training pipeline)
+min_len: 1
+max_len: 128
+min_ratio: 0.3
+max_ratio: 3.0
+
+# Vocabulary
+min_freq: 10
+vocab_size: 50004
+
+# Splitting
+train_ratio: 0.98
+val_ratio: 0.01
+test_ratio: 0.01
+seed: 42
