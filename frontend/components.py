@@ -10,6 +10,10 @@ from agents import TranslationOrchestrator
 
 orchestrator = TranslationOrchestrator()
 
+# Add Auto Detect option for the source language only
+SRC_LANGS = ["auto"] + LANGS
+LANG_NAME_WITH_AUTO = {**LANG_NAME, "auto": "Auto Detect"}
+
 
 def render_hero():
     """Render the hero banner from static/hero.html (fallback: inline HTML)."""
@@ -26,7 +30,12 @@ def render_translator(model, vocab):
     """Render the main translation UI (language pickers, input, translate button)."""
     col1, col2 = st.columns(2)
     with col1:
-        src = st.selectbox("From", LANGS, format_func=lambda x: LANG_NAME[x], key="src")
+        src = st.selectbox(
+            "From",
+            SRC_LANGS,
+            format_func=lambda x: LANG_NAME_WITH_AUTO[x],
+            key="src",
+        )
     with col2:
         tgt = st.selectbox("To", LANGS, format_func=lambda x: LANG_NAME[x], key="tgt")
 
@@ -46,7 +55,7 @@ def render_translator(model, vocab):
     if st.button("Translate 🚀", type="primary"):
         if not text.strip():
             st.warning("Please enter some text to translate.")
-        elif src == tgt:
+        elif src != "auto" and src == tgt:
             st.info("Source and target languages are the same.")
         elif model is None:
             st.error("Model failed to load. Please reboot the app.")
@@ -62,11 +71,14 @@ def render_translator(model, vocab):
                     )
                     result = agent_result["text"]
                     confidence = agent_result["confidence"]
+                    detected_src = agent_result["src"]
 
                     st.success(result)
+                    if src == "auto":
+                        st.caption(f"Detected language: {LANG_NAME.get(detected_src, detected_src)}")
                     st.caption(f"Confidence: {confidence:.1f}%")
                     st.caption(f"Agent source: {agent_result.get('source', 'unknown')}")
-                    add_recent(src, tgt, text, result, confidence)
+                    add_recent(detected_src, tgt, text, result, confidence)
                     with st.expander("📋 Copy output"):
                         st.code(result, language=None)
                 except Exception as e:
