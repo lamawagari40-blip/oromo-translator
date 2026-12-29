@@ -7,8 +7,30 @@ import re
 import json
 from huggingface_hub import hf_hub_download
 
-st.set_page_config(page_title="Saiko", page_icon="🌳", layout="centered")
+# --- 1. PAGE CONFIGURATION ---
+st.set_page_config(
+    page_title="Saiko | Trilingual Machine Translation",
+    page_icon="🌳",
+    layout="centered",
+    initial_sidebar_state="collapsed",
+    menu_items={
+        "About": """
+        ### 🌳 Saiko — Trilingual Machine Translation
 
+        **Afaan Oromoo ↔ Amharic ↔ English** (6 directions)
+
+        - 100% custom PyTorch — no pre-trained weights
+        - 81,391,188 trainable parameters
+        - 50,004 custom vocabulary
+        - Hybrid engine: 42,739-entry canonical dictionary + neural fallback
+        - Built by **Lema Wagari** — Jimma University ECE · EAII AI Intern
+        """,
+        "Get Help": "https://github.com/lamawagari40-blip/oromo-translator",
+        "Report a bug": "https://github.com/lamawagari40-blip/oromo-translator/issues",
+    },
+)
+
+# --- 2. CUSTOM CSS ---
 st.markdown("""
     <style>
     #MainMenu {visibility: hidden;}
@@ -43,9 +65,9 @@ st.markdown("""
         background: linear-gradient(90deg, #006633 0%, #FFCC00 50%, #CE1126 100%);
         color: white;
         font-weight: 800;
-        font-size: 1.2rem;
+        font-size: 1.1rem;
         border-radius: 10px;
-        padding: 0.8rem 1rem;
+        padding: 0.7rem 1rem;
         border: none;
         transition: all 0.3s ease;
     }
@@ -53,13 +75,19 @@ st.markdown("""
         transform: scale(1.02);
         box-shadow: 0px 6px 20px rgba(255, 204, 0, 0.4);
     }
+    div[data-testid="stPopover"] button {
+        background-color: #1E293B !important;
+        color: #E2E8F0 !important;
+        border: 1px solid #334155 !important;
+        border-radius: 8px !important;
+        font-weight: 700 !important;
+    }
     </style>
 """, unsafe_allow_html=True)
 
-st.markdown('<h1 class="title-text">🌳 Saiko</h1>', unsafe_allow_html=True)
-st.markdown('<p class="welcome-text">Baga Nagaan Dhuftan!</p>', unsafe_allow_html=True)
-st.markdown('<p class="subtitle-text">Trilingual Machine Translation</p>', unsafe_allow_html=True)
-
+# ============================================================
+# 3. MODEL CLASSES
+# ============================================================
 device = torch.device("cpu")
 
 class Vocab:
@@ -67,14 +95,16 @@ class Vocab:
         self.word2id = {}
         self.id2word = {}
     def encode(self, text):
-        tokens = [self.word2id.get(w, self.word2id.get("<unk>", 3)) for w in str(text).strip().split()]
+        tokens = [self.word2id.get(w, self.word2id.get("<unk>", 3))
+                  for w in str(text).strip().split()]
         return [self.word2id.get("<sos>", 1)] + tokens + [self.word2id.get("<eos>", 2)]
 
 class Encoder(nn.Module):
     def __init__(self, input_dim, emb_dim, enc_hid_dim, dec_hid_dim, dropout):
         super().__init__()
         self.embedding = nn.Embedding(input_dim, emb_dim)
-        self.rnn = nn.LSTM(emb_dim, enc_hid_dim, num_layers=2, bidirectional=True, batch_first=True, dropout=dropout)
+        self.rnn = nn.LSTM(emb_dim, enc_hid_dim, num_layers=2, bidirectional=True,
+                           batch_first=True, dropout=dropout)
         self.fc = nn.Linear(enc_hid_dim * 2, dec_hid_dim)
         self.dropout = nn.Dropout(dropout)
     def forward(self, src):
@@ -100,7 +130,8 @@ class Decoder(nn.Module):
         self.output_dim = output_dim
         self.attention = attention
         self.embedding = nn.Embedding(output_dim, emb_dim)
-        self.rnn = nn.LSTM((enc_hid_dim * 2) + emb_dim, dec_hid_dim, num_layers=2, batch_first=True, dropout=dropout)
+        self.rnn = nn.LSTM((enc_hid_dim * 2) + emb_dim, dec_hid_dim, num_layers=2,
+                           batch_first=True, dropout=dropout)
         self.fc_out = nn.Linear((enc_hid_dim * 2) + dec_hid_dim + emb_dim, output_dim)
         self.dropout = nn.Dropout(dropout)
     def forward(self, input, hidden, cell, encoder_outputs):
@@ -110,7 +141,8 @@ class Decoder(nn.Module):
         weighted = torch.bmm(a, encoder_outputs)
         rnn_input = torch.cat((weighted, embedded), dim=2)
         output, (hidden, cell) = self.rnn(rnn_input, (hidden, cell))
-        prediction = self.fc_out(torch.cat((output.squeeze(1), weighted.squeeze(1), embedded.squeeze(1)), dim=1))
+        prediction = self.fc_out(torch.cat((output.squeeze(1), weighted.squeeze(1),
+                                            embedded.squeeze(1)), dim=1))
         return prediction, hidden, cell
 
 class Seq2Seq(nn.Module):
@@ -120,6 +152,9 @@ class Seq2Seq(nn.Module):
         self.decoder = decoder
         self.device = device
 
+# ============================================================
+# 4. LOADERS
+# ============================================================
 @st.cache_resource(show_spinner="Loading Saiko AI from Hugging Face...")
 def load_model():
     vocab_path = hf_hub_download(repo_id="lwagari/saiko-lstm-model", filename="vocab_trilingual.pkl")
@@ -135,20 +170,23 @@ def load_model():
     model.eval()
     return model, vocab
 
-@st.cache_resource(show_spinner="Loading 1M Phrase Database (May take a moment)...")
+@st.cache_resource(show_spinner="Loading Dictionary (42,739 entries)...")
 def load_hybrid_dict():
     try:
-        dict_path = hf_hub_download(repo_id="lwagari/saiko-lstm-model", filename="hybrid_dict_optimized.json")
+        dict_path = hf_hub_download(repo_id="lwagari/saiko-lstm-model",
+                                    filename="hybrid_dict_optimized.json")
         with open(dict_path, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception as e:
+    except Exception:
         return {}
 
+# ============================================================
+# 5. TRANSLATION LOGIC (unchanged, with space-collapse fix)
+# ============================================================
 def translate(model, vocab, sentence, src_lang, tgt_lang):
-    # 1. HYBRID DICTIONARY LOOKUP (INSTANT & 100% ACCURATE)
     HYBRID_DB = load_hybrid_dict()
 
-    # Normalize input (matches dictionary canonical form)
+    # Normalize input (canonical form)
     clean_input = sentence.lower().strip()
     clean_input = re.sub(r"[^\w\s]", "", clean_input)
     clean_input = re.sub(r"\s+", " ", clean_input).strip()
@@ -165,7 +203,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     if lookup_key_no_art in HYBRID_DB:
         return HYBRID_DB[lookup_key_no_art], 100.0
 
-    # Try 3: Fuzzy Greeting Matching (Catches spelling variations)
+    # Try 3: Fuzzy greeting matching (Oromo only)
     if src_lang == "om":
         if clean_input.startswith("akkam") or "nagaa" in clean_input or "baga nagaan" in clean_input:
             if tgt_lang == "am":
@@ -173,7 +211,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
             elif tgt_lang == "en":
                 return "How are you? / Welcome.", 100.0
 
-    # 2. NEURAL NETWORK FALLBACK
+    # Neural fallback
     reversed_words = list(reversed(sentence.split()))
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(device)
@@ -183,11 +221,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         for wid, w in vocab.id2word.items():
             if re.search(r"[a-zA-Z]", w):
                 banned_ids.append(wid)
-    elif tgt_lang == "en":
-        for wid, w in vocab.id2word.items():
-            if re.search(r"[\u1200-\u137F]", w):
-                banned_ids.append(wid)
-    elif tgt_lang == "om":
+    elif tgt_lang in ("en", "om"):
         for wid, w in vocab.id2word.items():
             if re.search(r"[\u1200-\u137F]", w):
                 banned_ids.append(wid)
@@ -205,7 +239,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
 
             for prev_word in set(trg_indexes):
                 output[0, prev_word] -= 5.0
-
             for banned_id in banned_ids:
                 output[0, banned_id] = -99999.0
 
@@ -220,9 +253,9 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     words = []
     for i in trg_indexes[1:]:
         if i == vocab.word2id["<eos>"]: break
-        if i in [vocab.word2id["<sos>"], vocab.word2id["<pad>"]]: continue
+        if i in (vocab.word2id["<sos>"], vocab.word2id["<pad>"]): continue
         word = vocab.id2word.get(i, "")
-        if word in ["<2am>", "<2om>", "<2en>", "<unk>"]: continue
+        if word in ("<2am>", "<2om>", "<2en>", "<unk>"): continue
         words.append(word)
 
     confidence = (sum(probs) / len(probs) * 100) if probs else 0.0
@@ -234,28 +267,186 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
 
     stop_words = ["and", "the", "a", "of", "to", "in", "is", "that"]
     is_garbage = len(words) < 5 and all(w.lower() in stop_words or w in [",", "."] for w in words)
-
     if is_garbage:
         return "[Model is still training: Please try again later]", confidence
 
     return result, confidence
 
+# ============================================================
+# 6. CUSTOM 3-DOTS MENU
+# ============================================================
+def render_menu():
+    menu_ctx = st.popover("⋮ Menu") if hasattr(st, "popover") else st.expander("⋮ Menu")
+
+    with menu_ctx:
+        tabs = st.tabs(["ℹ️ About", "🛠️ Recent Work", "📊 Stats", "🔗 Links", "❓ Help"])
+
+        # ---------- ABOUT ----------
+        with tabs[0]:
+            st.markdown("""
+            ### 🌳 Saiko — Trilingual Machine Translation
+
+            **Afaan Oromoo ↔ Amharic ↔ English** — 6 translation directions with **one model**.
+
+            - **Built from scratch** — 100% custom PyTorch, no pre-trained weights, no pre-trained tokenizer
+            - **Neural engine:** 2-layer Bi-LSTM encoder (256+256=512) · Bahdanau attention · 2-layer Uni-LSTM decoder (256) · output 50,004 classes
+            - **Parameters:** 81,391,188
+            - **Hybrid dictionary:** 42,739 canonical entries (6 directions)
+            - **Behaviour:**
+              - Dictionary hit → instant **100.0%** confidence
+              - Unseen sentence → neural fallback, honest ~16–32% confidence
+
+            **Author:** Lema Wagari — Jimma University ECE · AI Intern at EAII
+            """)
+
+        # ---------- RECENT WORK ----------
+        with tabs[1]:
+            st.markdown("""
+            ### 🛠️ Recent Work & Updates
+
+            - ✅ **Canonical dictionary rebuilt** — 42,924 → **42,739** entries (punctuation + whitespace normalized, 164 duplicates merged)
+            - ✅ **Dictionary robustness = 200/200 (100%)** under case + punctuation perturbation
+            - ✅ **Meeting / presentation phrases added** — *Welcome to our meeting*, *Go from here*, *Let's start the meeting*, *Any questions?*, etc.
+            - ✅ **Dialogue Q&A set added** — school, age, name, origin, work, family, invitations, confirmations
+            - ✅ **Target routing tag alignment fixed** in evaluation — `<sos> <2xx> … <eos>` for test targets
+            - ✅ **Script-banning mask** — Latin banned in Amharic target · Ethiopic banned in En/Oromo targets
+            - ✅ **Architecture diagram corrected** — 50,004 vocab, Batch 64, LR 1e-4, Embedding 256, `<2xx>` tags, Sutskever reversal
+            - 🔄 **Training:** Epoch **7**, Batch **20,001**, Best loss **3.1130**, Teacher Forcing **20%**
+            - ✅ **Evaluation:** held-out BLEU **0.00–3.88**, seen BLEU **0.51–36.37**, chrF++ **5.39–29.64**, confidence calibrated to BLEU
+            """)
+
+        # ---------- STATS ----------
+        with tabs[2]:
+            st.markdown("""
+            ### 📊 Model & Data Stats
+
+            | Item | Value |
+            |---|---|
+            | Trainable parameters | **81,391,188** |
+            | Vocabulary | **50,004** word-level tokens |
+            | Special IDs | `<pad>=0`, `<sos>=1`, `<eos>=2`, `<unk>=3`, `<2om>=4`, `<2am>=5`, `<2en>=6` |
+            | Dataset | **1,652,398** aligned pairs |
+            | Routing tags | `<2en>` 824,169 · `<2am>` 671,124 · `<2om>` 157,105 |
+            | Dictionary | **42,739** canonical entries (3.61 MB) |
+            | Directions | 6 (om↔am, om↔en, am↔en) |
+            | Checkpoints | light 326 MB · heavy 977 MB |
+            | Architecture | 2-layer Bi-LSTM + Bahdanau + 2-layer Uni-LSTM |
+            | Training | Adam 1e-4 · Batch 64 · Dropout 0.1 · Grad clip 1.0 · TF 35→20% |
+            """)
+
+        # ---------- LINKS ----------
+        with tabs[3]:
+            st.markdown("""
+            ### 🔗 Links
+
+            - 🌐 **Live App:** https://saikoai.streamlit.app/
+            - 💻 **GitHub Code:** https://github.com/lamawagari40-blip/oromo-translator
+            - 🤖 **Hugging Face Model:** https://huggingface.co/lwagari/saiko-lstm-model
+            - 📊 **Hugging Face Dataset:** https://huggingface.co/datasets/lwagari/saiko-data
+            - 🌍 **Portfolio:** https://lamawagari40-blip.github.io/lema-portfolio/
+            - 👔 **LinkedIn:** https://www.linkedin.com/in/lemma-wagari-8566543b2
+            """)
+
+        # ---------- HELP ----------
+        with tabs[4]:
+            st.markdown("""
+            ### ❓ How to Use
+
+            1. Choose **From** and **To** languages (6 directions available)
+            2. Type your sentence in **Input text**
+            3. Click **Translate 🚀**
+            4. Read result + confidence:
+               - **100.0%** → dictionary hit (guaranteed)
+               - **~16–32%** → neural fallback (model still training; honest uncertainty)
+            5. Use **⇄ Swap Languages** or **🗑 Clear** for quick reset
+
+            **Tips**
+            - Common greetings, dialogue, and meeting phrases → dictionary
+            - New/unseen sentences → neural model
+            - If output says *"Model is still training"* → neural fallback returned low-quality output and was rejected
+            """)
+
+# ============================================================
+# 7. SESSION STATE DEFAULTS
+# ============================================================
+LANGS = ["om", "am", "en"]
+LANG_NAME = {"om": "Afaan Oromoo", "am": "አማርኛ", "en": "English"}
+
+if "src" not in st.session_state: st.session_state["src"] = "om"
+if "tgt" not in st.session_state: st.session_state["tgt"] = "en"
+if "input_text" not in st.session_state: st.session_state["input_text"] = ""
+
+def set_example(text, src=None, tgt=None):
+    st.session_state["input_text"] = text
+    if src: st.session_state["src"] = src
+    if tgt: st.session_state["tgt"] = tgt
+
+def swap_langs():
+    st.session_state["src"], st.session_state["tgt"] = st.session_state["tgt"], st.session_state["src"]
+
+def clear_input():
+    st.session_state["input_text"] = ""
+
+# ============================================================
+# 8. TOP BAR — TITLE + MENU
+# ============================================================
+top_l, top_r = st.columns([0.82, 0.18])
+with top_r:
+    render_menu()
+
+st.markdown('<h1 class="title-text">🌳 Saiko</h1>', unsafe_allow_html=True)
+st.markdown('<p class="welcome-text">Baga Nagaan Dhuftan!</p>', unsafe_allow_html=True)
+st.markdown('<p class="subtitle-text">Trilingual Machine Translation</p>', unsafe_allow_html=True)
+
+# ============================================================
+# 9. LOAD MODEL
+# ============================================================
 try:
     model, vocab = load_model()
 except Exception as e:
     st.error(f"Model loading failed. Error: {e}")
     model, vocab = None, None
 
-LANG_NAME = {"om": "Afaan Oromoo", "am": "አማርኛ", "en": "English"}
-
+# ============================================================
+# 10. MAIN TRANSLATION UI
+# ============================================================
 col1, col2 = st.columns(2)
 with col1:
-    src = st.selectbox("From", ["om", "am", "en"], format_func=lambda x: LANG_NAME[x])
+    src = st.selectbox("From", LANGS, format_func=lambda x: LANG_NAME[x], key="src")
 with col2:
-    tgt = st.selectbox("To", ["am", "om", "en"], format_func=lambda x: LANG_NAME[x], index=1)
+    tgt = st.selectbox("To", LANGS, format_func=lambda x: LANG_NAME[x], key="tgt")
 
-text = st.text_area("Input text", placeholder="Enter text to translate...", height=150)
+# action buttons
+b1, b2, b3 = st.columns([0.4, 0.3, 0.3])
+with b1:
+    st.button("⇄ Swap Languages", on_click=swap_langs, use_container_width=True)
+with b2:
+    st.button("🗑 Clear", on_click=clear_input, use_container_width=True)
+with b3:
+    st.caption("Quick tools")
 
+# quick examples
+with st.expander("✨ Quick examples", expanded=False):
+    e1, e2, e3 = st.columns(3)
+    e1.button("Akkam (om→en)", on_click=set_example,
+              args=("Akkam", "om", "en"), use_container_width=True)
+    e2.button("Haadha koo nan jaaladha. (om→en)", on_click=set_example,
+              args=("Haadha koo nan jaaladha.", "om", "en"), use_container_width=True)
+    e3.button("Welcome to our meeting (en→am)", on_click=set_example,
+              args=("Welcome to our meeting", "en", "am"), use_container_width=True)
+    e4, e5, e6 = st.columns(3)
+    e4.button("Go from here (en→om)", on_click=set_example,
+              args=("Go from here", "en", "om"), use_container_width=True)
+    e5.button("Kutaa meeqa barattaa? (om→en)", on_click=set_example,
+              args=("Kutaa meeqa barattaa?", "om", "en"), use_container_width=True)
+    e6.button("Ani mana nan deema (om→en)", on_click=set_example,
+              args=("Ani mana nan deema", "om", "en"), use_container_width=True)
+
+# text area
+text = st.text_area("Input text", placeholder="Enter text to translate...",
+                    height=150, key="input_text")
+
+# translate action
 if st.button("Translate 🚀"):
     if not text.strip():
         st.warning("Please enter some text to translate.")
@@ -269,5 +460,7 @@ if st.button("Translate 🚀"):
                 result, confidence = translate(model, vocab, text, src, tgt)
                 st.success(result)
                 st.caption(f"Confidence: {confidence:.1f}%")
+                with st.expander("📋 Copy output"):
+                    st.code(result, language=None)
             except Exception as e:
                 st.error(f"Translation error: {e}")
