@@ -1,0 +1,29 @@
+[
+  {
+    "file": "om_en.csv",
+    "input": 0,
+    "output": 0,
+    "dropped_missing": 0,
+    "dropped_duplicates": 0,
+    "dropped_length_ratio": 0,
+    "retention_pct": 0.0
+  },
+  {
+    "file": "am_en.csv",
+    "input": 0,
+    "output": 0,
+    "dropped_missing": 0,
+    "dropped_duplicates": 0,
+    "dropped_length_ratio": 0,
+    "retention_pct": 0.0
+  },
+  {
+    "file": "om_am.csv",
+    "input": 0,
+    "output": 0,
+    "dropped_missing": 0,
+    "dropped_duplicates": 0,
+    "dropped_length_ratio": 0,
+    "retention_pct": 0.0
+  }
+]
