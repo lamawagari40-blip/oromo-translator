@@ -1,145 +1,67 @@
-"""Fine-tune NLLB-200 for Oromo/Amharic/English MT."""
-import argparse
-import json
+"""Training loop — Seq2Seq with teacher forcing, gradient clipping, Smart Save.
+
+Matches the actual training run:
+    - Adam 1e-4
+    - Batch 64
+    - Teacher forcing decay: max(0.2, 0.4 - 0.05 * epoch)
+    - Gradient clipping: 1.0
+    - Cross-Entropy (ignore_index=0)
+    - Dual checkpoints (light + heavy) + Smart Save
+"""
+
 import torch
-from pathlib import Path
-from torch.utils.data import Dataset
-from transformers import (
-    AutoTokenizer,
-    AutoModelForSeq2SeqLM,
-    Seq2SeqTrainer,
-    Seq2SeqTrainingArguments,
-    DataCollatorForSeq2Seq,
-)
+import torch.nn as nn
 
-SPLIT_DIR = Path("artifacts/data/splits")
-CKPT_DIR = Path("artifacts/checkpoints")
-MODEL_DIR = Path("artifacts/models")
-
-MODEL_NAME = "facebook/nllb-200-distilled-600M"
-
-LANG_CODE = {
-    "om": "gaz_Latn",
-    "am": "amh_Ethi",
-    "en": "eng_Latn",
-}
+from .loss import get_criterion, compute_loss
+from .optimizer import get_optimizer
+from .checkpoint import smart_save
 
 
-class ParallelDataset(Dataset):
-    def __init__(self, pair_dir, split, tokenizer, src_lang, tgt_lang, max_len=128):
-        self.tok = tokenizer
-        self.src_lang = src_lang
-        self.tgt_lang = tgt_lang
-        self.max_len = max_len
-        self.src_file = Path(pair_dir) / f"{split}.{src_lang}"
-        self.tgt_file = Path(pair_dir) / f"{split}.{tgt_lang}"
-        with open(self.src_file, encoding="utf-8") as f:
-            self.src = [line.strip() for line in f]
-        with open(self.tgt_file, encoding="utf-8") as f:
-            self.tgt = [line.strip() for line in f]
-
-    def __len__(self):
-        return len(self.src)
-
-    def __getitem__(self, idx):
-        # Source encoding - set source language
-        self.tok.src_lang = LANG_CODE[self.src_lang]
-        enc = self.tok(
-            self.src[idx],
-            max_length=self.max_len,
-            truncation=True,
-            padding="max_length",
-        )
-        # Target encoding - use text_target parameter (new API)
-        self.tok.src_lang = LANG_CODE[self.tgt_lang]
-        labels = self.tok(
-            text_target=self.tgt[idx],
-            max_length=self.max_len,
-            truncation=True,
-            padding="max_length",
-        )
-        enc["labels"] = labels["input_ids"]
-        # Force target language token for generation
-        enc["forced_bos_token_id"] = self.tok.convert_tokens_to_ids(
-            LANG_CODE[self.tgt_lang]
-        )
-        return enc
+def tf_ratio_for_epoch(epoch):
+    """Teacher forcing ratio: 35% → 30% → 25% → 20% (floor)."""
+    return max(0.2, 0.4 - (epoch * 0.05))
 
 
-def train(direction, epochs, batch_size, lr):
-    src_lang, tgt_lang = direction.split("_to_")
-    pair_name = f"{src_lang}_{tgt_lang}" if f"{src_lang}_{tgt_lang}" in [
-        "om_en", "am_en", "om_am"
-    ] else f"{tgt_lang}_{src_lang}"
+def train_one_epoch(model, loader, optimizer, criterion, device, epoch,
+                    api=None, repo_id=None, best_loss=float("inf")):
+    """Train for one full epoch. Returns (avg_loss, best_loss)."""
+    model.train()
+    tf_ratio = tf_ratio_for_epoch(epoch)
+    epoch_loss = 0.0
+    n_batches = 0
 
-    pair_dir = SPLIT_DIR / pair_name
-    print(f"\n{'='*60}")
-    print(f"Training: {direction}")
-    print(f"Pair:     {pair_name}")
-    print(f"Data:     {pair_dir}")
-    print(f"{'='*60}")
+    print(f"\n--- Epoch {epoch} | TF Ratio: {tf_ratio*100:.0f}% ---")
 
-    if not pair_dir.exists():
-        print(f"ERROR: {pair_dir} not found")
-        return
+    for i, (src, trg) in enumerate(loader):
+        src = src.to(device)
+        trg = trg.to(device)
 
-    print(f"Loading {MODEL_NAME}...")
-    tok = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModelForSeq2SeqLM.from_pretrained(MODEL_NAME)
+        optimizer.zero_grad()
 
-    train_ds = ParallelDataset(pair_dir, "train", tok, src_lang, tgt_lang)
-    val_ds = ParallelDataset(pair_dir, "val", tok, src_lang, tgt_lang)
-    print(f"Train: {len(train_ds)}, Val: {len(val_ds)}")
+        # Seq2Seq forward with teacher forcing
+        outputs = model(src, trg, teacher_forcing_ratio=tf_ratio)
 
-    out_dir = CKPT_DIR / direction
-    out_dir.mkdir(parents=True, exist_ok=True)
+        loss = compute_loss(outputs, trg, criterion)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
 
-    args = Seq2SeqTrainingArguments(
-        output_dir=str(out_dir),
-        num_train_epochs=epochs,
-        per_device_train_batch_size=batch_size,
-        per_device_eval_batch_size=batch_size,
-        learning_rate=lr,
-        warmup_steps=500,
-        save_steps=2000,
-        eval_steps=2000,
-        logging_steps=50,
-        save_total_limit=2,
-        predict_with_generate=True,
-        fp16=torch.cuda.is_available(),
-        report_to="none",
-        generation_max_length=128,
-    )
+        epoch_loss += loss.item()
+        n_batches += 1
 
-    trainer = Seq2SeqTrainer(
-        model=model,
-        args=args,
-        train_dataset=train_ds,
-        eval_dataset=val_ds,
-        data_collator=DataCollatorForSeq2Seq(tok, model=model),
-    )
+        if i % 100 == 0:
+            print(f"Epoch {epoch} | Batch {i} | Loss: {loss.item():.4f}")
 
-    print("Starting training...")
-    trainer.train()
+        # Smart Save every 1000 batches
+        if i % 1000 == 0 and i > 0:
+            best_loss, saved = smart_save(
+                model, optimizer, loss.item(), best_loss,
+                epoch=epoch, batch=i + 1,
+                api=api, repo_id=repo_id,
+            )
+            if not saved:
+                print(f"  Loss {loss.item():.4f} > Best {best_loss:.4f} — skipped")
 
-    final = MODEL_DIR / direction
-    final.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(final)
-    tok.save_pretrained(final)
-    print(f"Saved: {final}")
-
-
-def run():
-    p = argparse.ArgumentParser()
-    p.add_argument("--direction", required=True,
-                   choices=["om_to_en", "en_to_om", "am_to_en",
-                            "en_to_am", "om_to_am", "am_to_om"])
-    p.add_argument("--epochs", type=int, default=1)
-    p.add_argument("--batch_size", type=int, default=4)
-    p.add_argument("--lr", type=float, default=3e-5)
-    a = p.parse_args()
-    train(a.direction, a.epochs, a.batch_size, a.lr)
-
-
-if __name__ == "__main__":
-    run()
+    avg_loss = epoch_loss / max(n_batches, 1)
+    print(f"--- Epoch {epoch} Complete | Average Loss: {avg_loss:.4f} ---")
+    return avg_loss, best_loss
