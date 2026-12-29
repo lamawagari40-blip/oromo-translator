@@ -1,0 +1,17 @@
+{
+  "pairs": 1652398,
+  "vocab_size": 50004,
+  "special_tokens": {
+    "<pad>": 0,
+    "<sos>": 1,
+    "<eos>": 2,
+    "<unk>": 3,
+    "<2om>": 4,
+    "<2am>": 5,
+    "<2en>": 6
+  },
+  "total_tokens": 0,
+  "unique_ids_used": 0,
+  "top_30_content_tokens": [],
+  "note": "Placeholder — run 2_preprocess/tokenization/build_vocab.py to populate."
+}
