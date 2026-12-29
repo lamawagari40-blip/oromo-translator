@@ -6,6 +6,9 @@ from frontend.styles import get_hero_html, get_footer_html
 from frontend.state import swap_langs, clear_input, add_recent
 from backend.translate import translate
 from backend.config import LANGS, LANG_NAME
+from agents import TranslationOrchestrator
+
+orchestrator = TranslationOrchestrator()
 
 
 def render_hero():
@@ -50,7 +53,16 @@ def render_translator(model, vocab):
         else:
             with st.spinner("Saiko is translating..."):
                 try:
-                    result, confidence = translate(model, vocab, text, src, tgt)
+                    agent_result = orchestrator.run(
+                        model=model,
+                        vocab=vocab,
+                        text=text,
+                        src=src,
+                        tgt=tgt,
+                    )
+                    result = agent_result["text"]
+                    confidence = agent_result["confidence"]
+
                     st.success(result)
                     st.caption(f"Confidence: {confidence:.1f}%")
                     add_recent(src, tgt, text, result, confidence)
