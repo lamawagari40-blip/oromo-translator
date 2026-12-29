@@ -1,0 +1,21 @@
+# Serving configuration
+model_repo: lwagari/saiko-lstm-model
+model_file: lstm_trilingual.pt
+vocab_file: vocab_trilingual.pkl
+dictionary_file: hybrid_dict_optimized.json
+
+device: cpu
+max_decode_steps: 20
+repetition_penalty: -5.0
+banned_logit: -99999.0
+
+dictionary_first: true
+fallback_to_neural: true
+
+supported_directions:
+  - om|en
+  - en|om
+  - am|en
+  - en|am
+  - om|am
+  - am|om
