@@ -5,6 +5,7 @@ import torch.nn.functional as F
 import pickle
 import re
 import json
+import time
 from huggingface_hub import hf_hub_download
 
 # --- 1. PAGE CONFIGURATION ---
@@ -14,17 +15,7 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="collapsed",
     menu_items={
-        "About": """
-        ### 🌳 Saiko — Trilingual Machine Translation
-
-        **Afaan Oromoo ↔ Amharic ↔ English** (6 directions)
-
-        - 100% custom PyTorch — no pre-trained weights
-        - 81,391,188 trainable parameters
-        - 50,004 custom vocabulary
-        - Hybrid engine: 42,739-entry canonical dictionary + neural fallback
-        - Built by **Lema Wagari** — Jimma University ECE · EAII AI Intern
-        """,
+        "About": "Saiko — Trilingual Machine Translation. Built by Lema Wagari (Jimma University ECE · EAII).",
         "Get Help": "https://github.com/lamawagari40-blip/oromo-translator",
         "Report a bug": "https://github.com/lamawagari40-blip/oromo-translator/issues",
     },
@@ -37,7 +28,9 @@ st.markdown("""
     footer {visibility: hidden;}
     header {visibility: hidden;}
     .stApp { background-color: #0E1117 !important; }
-    .block-container { padding-top: 2rem !important; }
+    .block-container { padding-top: 4.2rem !important; }
+
+    /* Title */
     .title-text {
         font-size: 3.5rem !important;
         font-weight: 900 !important;
@@ -58,9 +51,11 @@ st.markdown("""
         text-align: center;
         font-size: 1rem;
         color: #A0AAB2;
-        margin-bottom: 40px;
+        margin-bottom: 30px;
     }
-    .stButton>button {
+
+    /* Primary Translate button */
+    .stButton>button[kind="primary"] {
         width: 100%;
         background: linear-gradient(90deg, #006633 0%, #FFCC00 50%, #CE1126 100%);
         color: white;
@@ -71,9 +66,33 @@ st.markdown("""
         border: none;
         transition: all 0.3s ease;
     }
-    .stButton>button:hover {
+    .stButton>button[kind="primary"]:hover {
         transform: scale(1.02);
         box-shadow: 0px 6px 20px rgba(255, 204, 0, 0.4);
+    }
+
+    /* Secondary Swap / Clear buttons */
+    .stButton>button[kind="secondary"] {
+        width: 100%;
+        background-color: #1E293B !important;
+        color: #E2E8F0 !important;
+        border: 1px solid #334155 !important;
+        font-weight: 600 !important;
+        font-size: 0.95rem !important;
+        border-radius: 8px !important;
+        padding: 0.45rem 0.8rem !important;
+    }
+    .stButton>button[kind="secondary"]:hover {
+        background-color: #334155 !important;
+        border-color: #64748B !important;
+    }
+
+    /* Fixed TOP-RIGHT Menu popover */
+    div[data-testid="stPopover"] {
+        position: fixed !important;
+        top: 14px !important;
+        right: 18px !important;
+        z-index: 999999 !important;
     }
     div[data-testid="stPopover"] button {
         background-color: #1E293B !important;
@@ -81,7 +100,29 @@ st.markdown("""
         border: 1px solid #334155 !important;
         border-radius: 8px !important;
         font-weight: 700 !important;
+        padding: 0.35rem 0.75rem !important;
     }
+
+    /* Popover panel width */
+    div[data-testid="stPopoverBody"] {
+        width: 360px !important;
+        max-height: 75vh !important;
+        overflow-y: auto !important;
+    }
+
+    /* Recent translations cards */
+    .recent-item {
+        background: #1E293B;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        font-size: 0.86rem;
+    }
+    .recent-dir { color: #38bdf8; font-weight: 700; font-size: 0.78rem; }
+    .recent-conf { color: #94a3b8; font-size: 0.75rem; float: right; }
+    .recent-in { color: #cbd5e1; margin-top: 4px; }
+    .recent-out { color: #86efac; font-weight: 600; margin-top: 2px; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -181,29 +222,28 @@ def load_hybrid_dict():
         return {}
 
 # ============================================================
-# 5. TRANSLATION LOGIC (unchanged, with space-collapse fix)
+# 5. TRANSLATION LOGIC
 # ============================================================
 def translate(model, vocab, sentence, src_lang, tgt_lang):
     HYBRID_DB = load_hybrid_dict()
 
-    # Normalize input (canonical form)
     clean_input = sentence.lower().strip()
     clean_input = re.sub(r"[^\w\s]", "", clean_input)
     clean_input = re.sub(r"\s+", " ", clean_input).strip()
 
-    # Try 1: Exact match
+    # Try 1: Exact
     lookup_key = f"{src_lang}|{tgt_lang}|{clean_input}"
     if lookup_key in HYBRID_DB:
         return HYBRID_DB[lookup_key], 100.0
 
-    # Try 2: Without articles (a, an, the)
+    # Try 2: No articles
     clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input)
     clean_no_art = re.sub(r"\s+", " ", clean_no_art).strip()
     lookup_key_no_art = f"{src_lang}|{tgt_lang}|{clean_no_art}"
     if lookup_key_no_art in HYBRID_DB:
         return HYBRID_DB[lookup_key_no_art], 100.0
 
-    # Try 3: Fuzzy greeting matching (Oromo only)
+    # Try 3: Fuzzy greeting
     if src_lang == "om":
         if clean_input.startswith("akkam") or "nagaa" in clean_input or "baga nagaan" in clean_input:
             if tgt_lang == "am":
@@ -273,101 +313,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     return result, confidence
 
 # ============================================================
-# 6. CUSTOM 3-DOTS MENU
-# ============================================================
-def render_menu():
-    menu_ctx = st.popover("⋮ Menu") if hasattr(st, "popover") else st.expander("⋮ Menu")
-
-    with menu_ctx:
-        tabs = st.tabs(["ℹ️ About", "🛠️ Recent Work", "📊 Stats", "🔗 Links", "❓ Help"])
-
-        # ---------- ABOUT ----------
-        with tabs[0]:
-            st.markdown("""
-            ### 🌳 Saiko — Trilingual Machine Translation
-
-            **Afaan Oromoo ↔ Amharic ↔ English** — 6 translation directions with **one model**.
-
-            - **Built from scratch** — 100% custom PyTorch, no pre-trained weights, no pre-trained tokenizer
-            - **Neural engine:** 2-layer Bi-LSTM encoder (256+256=512) · Bahdanau attention · 2-layer Uni-LSTM decoder (256) · output 50,004 classes
-            - **Parameters:** 81,391,188
-            - **Hybrid dictionary:** 42,739 canonical entries (6 directions)
-            - **Behaviour:**
-              - Dictionary hit → instant **100.0%** confidence
-              - Unseen sentence → neural fallback, honest ~16–32% confidence
-
-            **Author:** Lema Wagari — Jimma University ECE · AI Intern at EAII
-            """)
-
-        # ---------- RECENT WORK ----------
-        with tabs[1]:
-            st.markdown("""
-            ### 🛠️ Recent Work & Updates
-
-            - ✅ **Canonical dictionary rebuilt** — 42,924 → **42,739** entries (punctuation + whitespace normalized, 164 duplicates merged)
-            - ✅ **Dictionary robustness = 200/200 (100%)** under case + punctuation perturbation
-            - ✅ **Meeting / presentation phrases added** — *Welcome to our meeting*, *Go from here*, *Let's start the meeting*, *Any questions?*, etc.
-            - ✅ **Dialogue Q&A set added** — school, age, name, origin, work, family, invitations, confirmations
-            - ✅ **Target routing tag alignment fixed** in evaluation — `<sos> <2xx> … <eos>` for test targets
-            - ✅ **Script-banning mask** — Latin banned in Amharic target · Ethiopic banned in En/Oromo targets
-            - ✅ **Architecture diagram corrected** — 50,004 vocab, Batch 64, LR 1e-4, Embedding 256, `<2xx>` tags, Sutskever reversal
-            - 🔄 **Training:** Epoch **7**, Batch **20,001**, Best loss **3.1130**, Teacher Forcing **20%**
-            - ✅ **Evaluation:** held-out BLEU **0.00–3.88**, seen BLEU **0.51–36.37**, chrF++ **5.39–29.64**, confidence calibrated to BLEU
-            """)
-
-        # ---------- STATS ----------
-        with tabs[2]:
-            st.markdown("""
-            ### 📊 Model & Data Stats
-
-            | Item | Value |
-            |---|---|
-            | Trainable parameters | **81,391,188** |
-            | Vocabulary | **50,004** word-level tokens |
-            | Special IDs | `<pad>=0`, `<sos>=1`, `<eos>=2`, `<unk>=3`, `<2om>=4`, `<2am>=5`, `<2en>=6` |
-            | Dataset | **1,652,398** aligned pairs |
-            | Routing tags | `<2en>` 824,169 · `<2am>` 671,124 · `<2om>` 157,105 |
-            | Dictionary | **42,739** canonical entries (3.61 MB) |
-            | Directions | 6 (om↔am, om↔en, am↔en) |
-            | Checkpoints | light 326 MB · heavy 977 MB |
-            | Architecture | 2-layer Bi-LSTM + Bahdanau + 2-layer Uni-LSTM |
-            | Training | Adam 1e-4 · Batch 64 · Dropout 0.1 · Grad clip 1.0 · TF 35→20% |
-            """)
-
-        # ---------- LINKS ----------
-        with tabs[3]:
-            st.markdown("""
-            ### 🔗 Links
-
-            - 🌐 **Live App:** https://saikoai.streamlit.app/
-            - 💻 **GitHub Code:** https://github.com/lamawagari40-blip/oromo-translator
-            - 🤖 **Hugging Face Model:** https://huggingface.co/lwagari/saiko-lstm-model
-            - 📊 **Hugging Face Dataset:** https://huggingface.co/datasets/lwagari/saiko-data
-            - 🌍 **Portfolio:** https://lamawagari40-blip.github.io/lema-portfolio/
-            - 👔 **LinkedIn:** https://www.linkedin.com/in/lemma-wagari-8566543b2
-            """)
-
-        # ---------- HELP ----------
-        with tabs[4]:
-            st.markdown("""
-            ### ❓ How to Use
-
-            1. Choose **From** and **To** languages (6 directions available)
-            2. Type your sentence in **Input text**
-            3. Click **Translate 🚀**
-            4. Read result + confidence:
-               - **100.0%** → dictionary hit (guaranteed)
-               - **~16–32%** → neural fallback (model still training; honest uncertainty)
-            5. Use **⇄ Swap Languages** or **🗑 Clear** for quick reset
-
-            **Tips**
-            - Common greetings, dialogue, and meeting phrases → dictionary
-            - New/unseen sentences → neural model
-            - If output says *"Model is still training"* → neural fallback returned low-quality output and was rejected
-            """)
-
-# ============================================================
-# 7. SESSION STATE DEFAULTS
+# 6. SESSION STATE
 # ============================================================
 LANGS = ["om", "am", "en"]
 LANG_NAME = {"om": "Afaan Oromoo", "am": "አማርኛ", "en": "English"}
@@ -375,11 +321,8 @@ LANG_NAME = {"om": "Afaan Oromoo", "am": "አማርኛ", "en": "English"}
 if "src" not in st.session_state: st.session_state["src"] = "om"
 if "tgt" not in st.session_state: st.session_state["tgt"] = "en"
 if "input_text" not in st.session_state: st.session_state["input_text"] = ""
-
-def set_example(text, src=None, tgt=None):
-    st.session_state["input_text"] = text
-    if src: st.session_state["src"] = src
-    if tgt: st.session_state["tgt"] = tgt
+if "recent_translations" not in st.session_state:
+    st.session_state["recent_translations"] = []
 
 def swap_langs():
     st.session_state["src"], st.session_state["tgt"] = st.session_state["tgt"], st.session_state["src"]
@@ -387,19 +330,116 @@ def swap_langs():
 def clear_input():
     st.session_state["input_text"] = ""
 
-# ============================================================
-# 8. TOP BAR — TITLE + MENU
-# ============================================================
-top_l, top_r = st.columns([0.82, 0.18])
-with top_r:
-    render_menu()
+def add_recent(src, tgt, inp, out, conf):
+    hist = st.session_state["recent_translations"]
+    hist.insert(0, {
+        "src": LANG_NAME.get(src, src),
+        "tgt": LANG_NAME.get(tgt, tgt),
+        "input": inp,
+        "output": out,
+        "conf": round(float(conf), 1),
+        "time": time.strftime("%H:%M:%S"),
+    })
+    # keep last 15
+    st.session_state["recent_translations"] = hist[:15]
 
+# ============================================================
+# 7. TOP-RIGHT VERTICAL MENU (top-to-down)
+# ============================================================
+def render_menu():
+    if not hasattr(st, "popover"):
+        with st.expander("⋮ Menu"):
+            _menu_body()
+        return
+    with st.popover("⋮ Menu"):
+        _menu_body()
+
+def _menu_body():
+    # Vertical top-to-down sections (expanders stacked vertically)
+    with st.expander("ℹ️ About App", expanded=False):
+        st.markdown("""
+**Saiko — Trilingual Machine Translation**
+
+**Afaan Oromoo ↔ Amharic ↔ English** · 6 directions · one model
+
+- Built from scratch — 100% custom PyTorch, no pre-trained weights
+- **81,391,188** trainable parameters
+- **50,004** custom word-level vocabulary
+- Hybrid engine: **42,739**-entry canonical dictionary + neural fallback
+- Dictionary hit → **100.0%** confidence
+- Unseen sentence → neural fallback (~16–32% confidence)
+
+**Author:** Lema Wagari · Jimma University ECE · EAII AI Intern
+""")
+
+    with st.expander("🕘 Recent Translate", expanded=False):
+        hist = st.session_state.get("recent_translations", [])
+        if not hist:
+            st.caption("No translations yet. Translate something to see it here.")
+        else:
+            for item in hist:
+                st.markdown(f"""
+<div class="recent-item">
+  <span class="recent-dir">{item['src']} → {item['tgt']}</span>
+  <span class="recent-conf">{item['conf']}% · {item['time']}</span>
+  <div class="recent-in">📝 {item['input']}</div>
+  <div class="recent-out">✅ {item['output']}</div>
+</div>
+""", unsafe_allow_html=True)
+            if st.button("Clear recent history", key="clear_hist", type="secondary"):
+                st.session_state["recent_translations"] = []
+                st.rerun()
+
+    with st.expander("📊 Stats", expanded=False):
+        st.markdown("""
+| Item | Value |
+|---|---|
+| Trainable parameters | **81,391,188** |
+| Vocabulary | **50,004** |
+| Dataset | **1,652,398** pairs |
+| Dictionary | **42,739** entries |
+| Directions | 6 |
+| Architecture | Bi-LSTM + Bahdanau + Uni-LSTM |
+| Training | Adam 1e-4 · B=64 · TF 35→20% |
+| Special IDs | pad 0 · sos 1 · eos 2 · unk 3 · `<2om>` 4 · `<2am>` 5 · `<2en>` 6 |
+""")
+
+    with st.expander("🔗 Links", expanded=False):
+        st.markdown("""
+- 🌐 **Live App:** https://saikoai.streamlit.app/
+- 💻 **GitHub:** https://github.com/lamawagari40-blip/oromo-translator
+- 🤖 **Hugging Face Model:** https://huggingface.co/lwagari/saiko-lstm-model
+- 📊 **Hugging Face Dataset:** https://huggingface.co/datasets/lwagari/saiko-data
+- 🌍 **Portfolio:** https://lamawagari40-blip.github.io/lema-portfolio/
+""")
+
+    with st.expander("❓ Help / How to Use", expanded=False):
+        st.markdown("""
+1. Choose **From** and **To** languages
+2. Type a sentence
+3. Click **Translate 🚀**
+4. Read **Confidence**:
+   - **100.0%** → dictionary hit (verified)
+   - **~16–32%** → neural fallback (model still training)
+5. Use **⇄ Swap** to flip direction, **🗑 Clear** to reset
+
+If output says *"Model is still training"* → neural result was rejected as low-quality.
+""")
+
+# ============================================================
+# 8. RENDER TOP-RIGHT MENU
+# ============================================================
+render_menu()
+
+# ============================================================
+# 9. TITLE
+# ============================================================
 st.markdown('<h1 class="title-text">🌳 Saiko</h1>', unsafe_allow_html=True)
 st.markdown('<p class="welcome-text">Baga Nagaan Dhuftan!</p>', unsafe_allow_html=True)
 st.markdown('<p class="subtitle-text">Trilingual Machine Translation</p>', unsafe_allow_html=True)
 
 # ============================================================
-# 9. LOAD MODEL
+# 10. LOAD MODEL
 # ============================================================
 try:
     model, vocab = load_model()
@@ -408,7 +448,7 @@ except Exception as e:
     model, vocab = None, None
 
 # ============================================================
-# 10. MAIN TRANSLATION UI
+# 11. MAIN TRANSLATION UI (no Quick examples)
 # ============================================================
 col1, col2 = st.columns(2)
 with col1:
@@ -416,38 +456,17 @@ with col1:
 with col2:
     tgt = st.selectbox("To", LANGS, format_func=lambda x: LANG_NAME[x], key="tgt")
 
-# action buttons
-b1, b2, b3 = st.columns([0.4, 0.3, 0.3])
-with b1:
-    st.button("⇄ Swap Languages", on_click=swap_langs, use_container_width=True)
-with b2:
-    st.button("🗑 Clear", on_click=clear_input, use_container_width=True)
-with b3:
-    st.caption("Quick tools")
+# Small swap / clear row
+s1, s2 = st.columns([1, 1])
+with s1:
+    st.button("⇄ Swap Languages", on_click=swap_langs, use_container_width=True, type="secondary")
+with s2:
+    st.button("🗑 Clear", on_click=clear_input, use_container_width=True, type="secondary")
 
-# quick examples
-with st.expander("✨ Quick examples", expanded=False):
-    e1, e2, e3 = st.columns(3)
-    e1.button("Akkam (om→en)", on_click=set_example,
-              args=("Akkam", "om", "en"), use_container_width=True)
-    e2.button("Haadha koo nan jaaladha. (om→en)", on_click=set_example,
-              args=("Haadha koo nan jaaladha.", "om", "en"), use_container_width=True)
-    e3.button("Welcome to our meeting (en→am)", on_click=set_example,
-              args=("Welcome to our meeting", "en", "am"), use_container_width=True)
-    e4, e5, e6 = st.columns(3)
-    e4.button("Go from here (en→om)", on_click=set_example,
-              args=("Go from here", "en", "om"), use_container_width=True)
-    e5.button("Kutaa meeqa barattaa? (om→en)", on_click=set_example,
-              args=("Kutaa meeqa barattaa?", "om", "en"), use_container_width=True)
-    e6.button("Ani mana nan deema (om→en)", on_click=set_example,
-              args=("Ani mana nan deema", "om", "en"), use_container_width=True)
-
-# text area
 text = st.text_area("Input text", placeholder="Enter text to translate...",
                     height=150, key="input_text")
 
-# translate action
-if st.button("Translate 🚀"):
+if st.button("Translate 🚀", type="primary"):
     if not text.strip():
         st.warning("Please enter some text to translate.")
     elif src == tgt:
@@ -460,6 +479,10 @@ if st.button("Translate 🚀"):
                 result, confidence = translate(model, vocab, text, src, tgt)
                 st.success(result)
                 st.caption(f"Confidence: {confidence:.1f}%")
+
+                # record in Recent Translate
+                add_recent(src, tgt, text, result, confidence)
+
                 with st.expander("📋 Copy output"):
                     st.code(result, language=None)
             except Exception as e:
