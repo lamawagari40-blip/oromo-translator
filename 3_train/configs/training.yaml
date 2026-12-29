@@ -1,0 +1,43 @@
+# Training configuration (matches the actual training run)
+
+model:
+  input_dim: 50004
+  output_dim: 50004
+  emb_dim: 256
+  enc_hid_dim: 256
+  dec_hid_dim: 256
+  n_layers: 2
+  dropout: 0.1
+
+data:
+  dataset_repo: lwagari/saiko-data
+  dataset_file: lstm_trilingual_data.pkl
+  batch_size: 64
+  num_workers: 0
+
+optimizer:
+  name: Adam
+  lr: 0.0001
+
+loss:
+  name: CrossEntropyLoss
+  ignore_index: 0        # <pad>
+
+training:
+  epochs: 10
+  grad_clip: 1.0
+  teacher_forcing:
+    base: 0.4
+    decay_per_epoch: 0.05
+    floor: 0.2
+
+checkpoint:
+  light_file: lstm_trilingual.pt        # 326 MB inference
+  heavy_file: kaggle_checkpoint.pt      # 977 MB full state
+  upload_repo: lwagari/saiko-lstm-model
+  save_every_batches: 1000
+  smart_save: true                      # upload only if loss < best_loss
+
+hardware:
+  device: cuda
+  dataparallel: true                    # Kaggle T4 x2 / Colab T4
