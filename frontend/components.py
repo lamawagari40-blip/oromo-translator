@@ -65,6 +65,7 @@ def render_translator(model, vocab):
 
                     st.success(result)
                     st.caption(f"Confidence: {confidence:.1f}%")
+                    st.caption(f"Agent source: {agent_result.get('source', 'unknown')}")
                     add_recent(src, tgt, text, result, confidence)
                     with st.expander("📋 Copy output"):
                         st.code(result, language=None)
