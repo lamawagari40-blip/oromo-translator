@@ -63,21 +63,37 @@
     border-color: #64748B !important;
 }
 
-/* ---------- TOP-RIGHT MENU ---------- */
+/* ---------- TOP-RIGHT MENU (fixed corner, compact) ---------- */
 div[data-testid="stPopover"] {
     position: fixed !important;
     top: 14px !important;
     right: 18px !important;
+    left: auto !important;
+    width: auto !important;
+    max-width: 220px !important;
     z-index: 999999 !important;
 }
+
+/* make every inner wrapper shrink-to-content */
+div[data-testid="stPopover"] > div,
+div[data-testid="stPopover"] > div > div,
+div[data-testid="stPopover"] > div > div > div {
+    width: auto !important;
+    max-width: 220px !important;
+    display: inline-block !important;
+}
+
 div[data-testid="stPopover"] button {
+    width: auto !important;
     background-color: #1E293B !important;
     color: #E2E8F0 !important;
     border: 1px solid #334155 !important;
     border-radius: 8px !important;
     font-weight: 700 !important;
     padding: 0.35rem 0.75rem !important;
+    white-space: nowrap !important;
 }
+
 div[data-testid="stPopoverBody"] {
     width: 360px !important;
     max-height: 75vh !important;
