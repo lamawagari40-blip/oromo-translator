@@ -1,7 +1,7 @@
 """Loaders — download model, vocab and hybrid dictionary from Hugging Face.
 
-Both loaders are wrapped with @st.cache_resource so Streamlit downloads
-each artifact only once per session.
+Includes a custom unpickler so vocab_trilingual.pkl (pickled during training
+with Vocab in __main__) loads correctly after the frontend/backend split.
 """
 
 import json
@@ -27,6 +27,14 @@ from backend.model import Vocab, Encoder, Attention, Decoder, Seq2Seq
 DEVICE = torch.device("cpu")
 
 
+class _VocabUnpickler(pickle.Unpickler):
+    """Redirect __main__.Vocab → backend.model.Vocab during unpickling."""
+    def find_class(self, module, name):
+        if module == "__main__" and name == "Vocab":
+            return Vocab
+        return super().find_class(module, name)
+
+
 @st.cache_resource(show_spinner="Loading Saiko AI from Hugging Face...")
 def load_model():
     """Download vocab + weights, build the Seq2Seq, load state, eval mode."""
@@ -34,7 +42,7 @@ def load_model():
     model_path = hf_hub_download(repo_id=HF_MODEL_REPO, filename=MODEL_FILE)
 
     with open(vocab_path, "rb") as f:
-        vocab = pickle.load(f)
+        vocab = _VocabUnpickler(f).load()
 
     I = O = len(vocab.word2id)          # 50,004
     attn = Attention(HID_DIM, HID_DIM)
