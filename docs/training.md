@@ -1,33 +1,32 @@
 # Training
 
-Training is done separately on Google Colab / Kaggle GPU and resumed from checkpoints stored on Hugging Face.
+Training is performed on Google Colab / Kaggle GPU and resumed from checkpoints stored on Hugging Face Hub.
+
+## Dataset
+
+- Training file: `lstm_trilingual_data_clean.pkl` (repo: `lwagari/saiko-data`)
+- Cleaned aligned pairs: **1,505,233**
+- Removed noisy / `<unk>` pairs: 147,165
+- Vocabulary: **50,004** word-level tokens
+- Batch size: **64**
 
 ## Hyperparameters
 
-- Optimizer: Adam
-- Learning rate: `1e-4`
-- Batch size: 64
-- Dropout: 0.1
-- Gradient clipping: 1.0
-- Teacher forcing: 35% → 20%
+| Setting | Value |
+|---|---|
+| Optimizer | Adam |
+| Learning rate | `1e-4` |
+| Batch size | `64` |
+| Dropout | `0.1` |
+| Gradient clipping | `1.0` |
+| Teacher forcing | `max(0.2, 0.4 - 0.05 * epoch)` (35% → 30% → 25% → 20% floor) |
+| Loss | `CrossEntropyLoss(ignore_index=0)` |
+| Max epochs | `10` (resumable from checkpoint epoch) |
 
-## Checkpoints
+## Loss Computation (`3_train/loss.py`)
 
-- Light inference weights (`lstm_trilingual.pt`, ~326 MB)
-- Heavy resume checkpoint (`kaggle_checkpoint.pt`, ~977 MB)
-- Both stored on Hugging Face (`lwagari/saiko-lstm-model`)
-
-## Resume / MLOps
-
-- Dual checkpoints
-- Smart Save (only keep improvements)
-- Crash-proof resume (Epoch + Batch + optimizer state)
-- Training logs uploaded every 5,000 batches
-
-## Scripts
-
-- `3_train/train_pivot.py`
-- `3_train/trainer.py`
-- `3_train/optimizer.py`
-- `3_train/scheduler.py`
-- `3_train/checkpoint.py`
+- Position 0 (`<sos>`) is dropped from both logits and target before flattening:
+  ```python
+  output = output[:, 1:].reshape(-1, output.shape[-1])
+  target = target[:, 1:].reshape(-1)
+  return criterion(output, target)
