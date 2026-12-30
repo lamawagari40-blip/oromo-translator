@@ -5,7 +5,7 @@ Order of resolution:
     2. Dictionary Try 1 — exact key  -> 100.0% confidence
     3. Dictionary Try 2 — no articles (a/an/the) -> 100.0%
     4. Dictionary Try 3 — fuzzy Oromo greeting rule -> 100.0%
-    5. Neural fallback — reverse source + <2xx> tag -> encode -> decode
+    5. Neural fallback — reverse cleaned source + <2xx> tag -> encode -> decode
     6. Detokenize, fix punctuation spacing, garbage guards, confidence
 """
 
@@ -55,16 +55,22 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     if hasattr(model, "eval"):
         model.eval()
 
-    reversed_words = list(reversed(sentence.split()))
+    # Use cleaned input (not raw sentence) so punctuation/uppercase do not become <unk>
+    reversed_words = list(reversed(clean_input.split()))
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(DEVICE)
 
     # Protect special tokens from script-banning
+    pad_id = vocab.word2id.get("<pad>", 0)
+    sos_id = vocab.word2id.get("<sos>", 1)
+    eos_id = vocab.word2id.get("<eos>", 2)
+    unk_id = vocab.word2id.get("<unk>", 3)
+
     special_ids = {
-        vocab.word2id.get("<pad>", 0),
-        vocab.word2id.get("<sos>", 1),
-        vocab.word2id.get("<eos>", 2),
-        vocab.word2id.get("<unk>", 3),
+        pad_id,
+        sos_id,
+        eos_id,
+        unk_id,
         vocab.word2id.get("<2om>", 4),
         vocab.word2id.get("<2am>", 5),
         vocab.word2id.get("<2en>", 6),
@@ -76,17 +82,17 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         for wid, w in vocab.id2word.items():
             if wid in special_ids:
                 continue
-            if w.startswith("<") and w.endswith(">"):
+            if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
                 continue
-            if re.search(r"[a-zA-Z]", w):
+            if re.search(r"[a-zA-Z]", str(w)):
                 banned_ids.append(wid)
     elif tgt_lang in ("en", "om"):
         for wid, w in vocab.id2word.items():
             if wid in special_ids:
                 continue
-            if w.startswith("<") and w.endswith(">"):
+            if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
                 continue
-            if re.search(r"[\u1200-\u137F]", w):
+            if re.search(r"[\u1200-\u137F]", str(w)):
                 banned_ids.append(wid)
 
     with torch.no_grad():
@@ -94,7 +100,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         hidden = hidden.unsqueeze(0).repeat(2, 1, 1)
         cell = torch.zeros_like(hidden).to(DEVICE)
 
-        trg_indexes = [vocab.word2id["<sos>"]]
+        trg_indexes = [sos_id]
         probs = []
 
         for i in range(20):
@@ -117,15 +123,15 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
             probs.append(prob_dist[0, pred_token].item())
             trg_indexes.append(pred_token)
 
-            if pred_token == vocab.word2id["<eos>"] and i > 3:
+            if pred_token == eos_id and i > 3:
                 break
 
     # ---------- 6. Detokenize + spacing fix ----------
     words = []
     for i in trg_indexes[1:]:
-        if i == vocab.word2id["<eos>"]:
+        if i == eos_id:
             break
-        if i in (vocab.word2id["<sos>"], vocab.word2id["<pad>"]):
+        if i in (sos_id, pad_id):
             continue
         word = vocab.id2word.get(i, "")
         if word in ("<2am>", "<2om>", "<2en>", "<unk>"):
