@@ -1,13 +1,4 @@
-"""Translation pipeline — dictionary first, neural fallback second.
-
-Order of resolution:
-    1. Normalize input (lowercase, strip punctuation, collapse spaces)
-    2. Dictionary Try 1 — exact key  -> 100.0% confidence
-    3. Dictionary Try 2 — no articles (a/an/the) -> 100.0%
-    4. Dictionary Try 3 — fuzzy Oromo greeting rule -> 100.0%
-    5. Neural fallback — reverse cleaned source + <2xx> tag -> encode -> decode
-    6. Detokenize, fix punctuation spacing, garbage guards, confidence
-"""
+"""Translation pipeline — dictionary first, neural fallback second."""
 
 import re
 import torch
@@ -17,14 +8,9 @@ from backend.loaders import load_hybrid_dict, DEVICE
 
 
 def translate(model, vocab, sentence, src_lang, tgt_lang):
-    """Translate one sentence.
-
-    Returns:
-        (result_text, confidence_percent)
-    """
     HYBRID_DB = load_hybrid_dict()
 
-    # ---------- 1. Normalize input (canonical form) ----------
+    # ---------- 1. Normalize input ----------
     clean_input = sentence.lower().strip()
     clean_input = re.sub(r"[^\w\s]", "", clean_input)
     clean_input = re.sub(r"\s+", " ", clean_input).strip()
@@ -55,12 +41,10 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     if hasattr(model, "eval"):
         model.eval()
 
-    # Use cleaned input (not raw sentence) so punctuation/uppercase do not become <unk>
     reversed_words = list(reversed(clean_input.split()))
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(DEVICE)
 
-    # Protect special tokens from script-banning
     pad_id = vocab.word2id.get("<pad>", 0)
     sos_id = vocab.word2id.get("<sos>", 1)
     eos_id = vocab.word2id.get("<eos>", 2)
@@ -76,22 +60,19 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         vocab.word2id.get("<2en>", 6),
     }
 
-    # Script-banning mask: block wrong alphabet for the target language
-    banned_ids = []
-    if tgt_lang == "am":
-        for wid, w in vocab.id2word.items():
-            if wid in special_ids:
-                continue
-            if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
-                continue
+    # Script-banning mask + ban <unk> generation
+    banned_ids = [unk_id]  # force model to choose real words, not <unk>
+
+    for wid, w in vocab.id2word.items():
+        if wid in special_ids:
+            continue
+        if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
+            continue
+
+        if tgt_lang == "am":
             if re.search(r"[a-zA-Z]", str(w)):
                 banned_ids.append(wid)
-    elif tgt_lang in ("en", "om"):
-        for wid, w in vocab.id2word.items():
-            if wid in special_ids:
-                continue
-            if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
-                continue
+        elif tgt_lang in ("en", "om"):
             if re.search(r"[\u1200-\u137F]", str(w)):
                 banned_ids.append(wid)
 
@@ -109,12 +90,12 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 trg_tensor, hidden, cell, encoder_outputs
             )
 
-            # Gentle repetition penalty (skip special tokens)
+            # Gentle repetition penalty
             for prev_word in set(trg_indexes):
                 if prev_word not in special_ids:
                     output[0, prev_word] -= 0.5
 
-            # Script-banning mask
+            # Apply script-banning + unk-banning mask
             for banned_id in banned_ids:
                 output[0, banned_id] = -99999.0
 
@@ -143,15 +124,10 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     result = re.sub(r"\s+([,.!?])", r"\1", result)
 
     # ---------- 7. Garbage guards ----------
-    if re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
+    if not result.strip():
         return "[Model is still training: Please try again later]", confidence
 
-    stop_words = ["and", "the", "a", "of", "to", "in", "is", "that"]
-    is_garbage = (
-        len(words) < 5
-        and all(w.lower() in stop_words or w in [",", "."] for w in words)
-    )
-    if is_garbage:
+    if re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
         return "[Model is still training: Please try again later]", confidence
 
     return result, confidence
