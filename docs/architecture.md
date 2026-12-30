@@ -16,9 +16,9 @@ User Input
 Streamlit UI (frontend/)
    ↓
 Multi-Agent Orchestrator (agents/)
-   ├── Language Detection
-   ├── Dictionary Lookup (42,739 canonical entries)
-   ├── Neural Fallback (custom PyTorch Seq2Seq)
-   └── Quality Check
+   ├── Language Detection Agent (when Auto Detect is used)
+   ├── Dictionary Agent (505,653-entry SQLite dictionary)
+   ├── Neural Translation Agent (custom PyTorch Seq2Seq fallback)
+   └── Quality Agent (confidence + length-ratio checks)
    ↓
-Response (translation + confidence + source)
+Response (translation + confidence + source: dictionary / neural)
