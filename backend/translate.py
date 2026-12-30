@@ -52,6 +52,10 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 return "How are you? / Welcome.", 100.0
 
     # ---------- 5. Neural fallback ----------
+    # Ensure dropout is disabled during inference
+    if hasattr(model, "eval"):
+        model.eval()
+
     reversed_words = list(reversed(sentence.split()))
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(DEVICE)
@@ -81,9 +85,9 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 trg_tensor, hidden, cell, encoder_outputs
             )
 
-            # Repetition penalty
+            # Repetition penalty (gentle — avoids destroying normal words)
             for prev_word in set(trg_indexes):
-                output[0, prev_word] -= 5.0
+                output[0, prev_word] -= 0.5
 
             # Script-banning mask
             for banned_id in banned_ids:
