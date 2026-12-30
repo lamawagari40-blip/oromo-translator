@@ -8,6 +8,7 @@ Components:
     Seq2Seq    : wrapper used for training (teacher-forced forward)
 """
 
+import random
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -25,9 +26,21 @@ class Vocab:
         self.id2word = {}
 
     def encode(self, text):
-        tokens = [self.word2id.get(w, self.word2id.get("<unk>", 3))
-                  for w in str(text).strip().split()]
-        return [self.word2id.get("<sos>", 1)] + tokens + [self.word2id.get("<eos>", 2)]
+        tokens = [
+            self.word2id.get(w, self.word2id.get("<unk>", 3))
+            for w in str(text).strip().split()
+        ]
+        return (
+            [self.word2id.get("<sos>", 1)]
+            + tokens
+            + [self.word2id.get("<eos>", 2)]
+        )
+
+    def decode(self, ids):
+        return [self.id2word.get(int(i), "<unk>") for i in ids]
+
+    def __len__(self):
+        return len(self.word2id)
 
 
 class Encoder(nn.Module):
@@ -120,3 +133,43 @@ class Seq2Seq(nn.Module):
         self.encoder = encoder
         self.decoder = decoder
         self.device = device
+
+    def forward(self, src, trg, teacher_forcing_ratio=0.5):
+        """Forward pass for training with teacher forcing.
+
+        Args:
+            src: [batch_size, src_len]
+            trg: [batch_size, trg_len]
+            teacher_forcing_ratio: float 0..1
+
+        Returns:
+            outputs: [batch_size, trg_len, output_dim]
+        """
+        batch_size = src.shape[0]
+        trg_len = trg.shape[1]
+        trg_vocab_size = self.decoder.output_dim
+
+        outputs = torch.zeros(
+            batch_size, trg_len, trg_vocab_size,
+            device=self.device
+        )
+
+        encoder_outputs, hidden = self.encoder(src)
+        # Match inference & decoder num_layers=2
+        hidden = hidden.unsqueeze(0).repeat(2, 1, 1)
+        cell = torch.zeros_like(hidden, device=self.device)
+
+        # First input to decoder is <sos>
+        input = trg[:, 0]
+
+        for t in range(1, trg_len):
+            output, hidden, cell = self.decoder(
+                input, hidden, cell, encoder_outputs
+            )
+            outputs[:, t] = output
+
+            top1 = output.argmax(1)
+            use_teacher = random.random() < teacher_forcing_ratio
+            input = trg[:, t] if use_teacher else top1
+
+        return outputs
