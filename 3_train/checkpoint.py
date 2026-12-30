@@ -3,8 +3,8 @@
 Light checkpoint : lstm_trilingual.pt      (weights only, ~326 MB)
 Heavy checkpoint : kaggle_checkpoint.pt    (weights + optimizer + state, ~977 MB)
 
-Smart Save: upload when loss improves OR periodically so the live app
-always receives updated light weights.
+Smart Save: uploads whenever loss improves OR on periodic trainer calls
+so the live Streamlit app always receives updated light weights.
 """
 
 import torch
@@ -39,17 +39,10 @@ def smart_save(model, optimizer, loss, best_loss, epoch, batch,
                api=None, repo_id=None):
     """Save light + heavy checkpoints.
 
-    Improvements over previous version:
-    - Saves whenever loss improves.
-    - Also saves/uploaded light weights every 1000 batches so the live app
-      is not stuck on an old checkpoint if loss fluctuates.
+    Saves when loss improves OR periodically (since trainer only calls this
+    every 1000 batches, we always save on call to keep light weights fresh).
     """
     improved = loss < best_loss
-    periodic = (batch % 1000 == 0)
-
-    if not improved and not periodic:
-        return best_loss, False
-
     new_best = min(best_loss, loss) if improved else best_loss
 
     save_light(model, light_path)
