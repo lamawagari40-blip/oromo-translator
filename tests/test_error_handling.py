@@ -60,9 +60,10 @@ def test_failed_neural_generation_guard():
 
     fake_model = MagicMock()
     fake_model.eval = MagicMock()
+    # Real Encoder returns 2D hidden [batch, hid_dim]
     fake_model.encoder.return_value = (
         torch.zeros(1, 4, 512),
-        torch.zeros(2, 1, 256),
+        torch.zeros(1, 256),
     )
 
     # Force decoder to immediately output <eos> -> empty translation
