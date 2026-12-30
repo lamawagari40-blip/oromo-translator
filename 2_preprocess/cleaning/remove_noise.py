@@ -1,17 +1,9 @@
-"""Noise removal — strip HTML, URLs, emails, emojis, and control characters."""
+"""Noise removal — strip HTML, URLs, emails, emojis, verse numbers, stray punctuation."""
 
 import re
 
 
 def remove_noise(text):
-    """Remove common noise from raw text.
-
-    Removes:
-        - HTML tags           <b>...</b>
-        - URLs                http://..., www....
-        - Email addresses     foo@bar.com
-        - Emojis              😀-🙏 (U+1F600–U+1F64F)
-    """
     if not isinstance(text, str):
         return ""
 
@@ -27,12 +19,24 @@ def remove_noise(text):
     # Emoji block (basic)
     text = re.sub(r"[\U0001F600-\U0001F64F]", "", text)
 
-    # Extra control characters (tabs, newlines, null, etc.)
+    # Verse/chapter numbers like 5:13 or 1:1-5
+    text = re.sub(r"\b\d+:\d+(?:-\d+)?\b", " ", text)
+
+    # Standalone numbers
+    text = re.sub(r"\b\d+\b", " ", text)
+
+    # Stray quotes, brackets, and repeated punctuation noise
+    text = re.sub(r'["“”\'‘’\[\]\(\)\{\}]', " ", text)
+    text = re.sub(r"[-–—:;]+", " ", text)
+
+    # Control characters
     text = re.sub(r"[\x00-\x1F\x7F]", " ", text)
 
-    return text.strip()
+    # Collapse spaces
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 
 if __name__ == "__main__":
-    sample = "Baga nagaan <b>dhuftan</b>! Check https://example.com or a@b.com 😀"
+    sample = '5:13 <b>Baga</b> "nagaan" - dhuftan! https://example.com 😀 42'
     print(remove_noise(sample))
