@@ -52,7 +52,6 @@ def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
                     matched = True
                     break
         if not matched:
-            # keep unknown word as-is only if it's not trivial punctuation
             out_tokens.append(words[i])
             i += 1
 
@@ -60,14 +59,19 @@ def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
     if coverage >= 0.4:  # at least 40% of words matched dictionary
         result = " ".join(out_tokens)
         result = re.sub(r"\s+", " ", result).strip()
-        # Confidence scaled by coverage (e.g. 40% -> 70%, 100% -> 95%)
         conf = min(95.0, 50.0 + coverage * 45.0)
         return result, conf
 
     return None, 0.0
 
 
-def translate(model, vocab, sentence, src_lang, tgt_lang):
+def translate_with_source(model, vocab, sentence, src_lang, tgt_lang):
+    """Translate one sentence and also return the source label.
+
+    Returns:
+        (result_text, confidence_percent, source_label)
+        source_label ∈ {"dictionary", "dictionary_partial", "neural"}
+    """
     HYBRID_DB = load_hybrid_dict()
 
     # ---------- 1. Normalize input ----------
@@ -76,13 +80,13 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     # ---------- 2. Dictionary Try 1 — exact match ----------
     lookup_key = f"{src_lang}|{tgt_lang}|{clean_input}"
     if lookup_key in HYBRID_DB:
-        return str(HYBRID_DB[lookup_key]), 100.0
+        return str(HYBRID_DB[lookup_key]), 100.0, "dictionary"
 
     # ---------- 3. Dictionary Try 2 — article-stripped ----------
     clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input).strip()
     lookup_key_no_art = f"{src_lang}|{tgt_lang}|{clean_no_art}"
     if lookup_key_no_art in HYBRID_DB:
-        return str(HYBRID_DB[lookup_key_no_art]), 100.0
+        return str(HYBRID_DB[lookup_key_no_art]), 100.0, "dictionary"
 
     # ---------- 4. Dictionary Try 3 — fuzzy greeting (Oromo only) ----------
     if src_lang == "om":
@@ -90,16 +94,16 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 or "nagaa" in clean_input
                 or "baga nagaan" in clean_input):
             if tgt_lang == "am":
-                return "እንዴት ነው? / እንኳን ደህና መጡ።", 100.0
+                return "እንዴት ነው? / እንኳን ደህና መጡ።", 100.0, "dictionary"
             elif tgt_lang == "en":
-                return "How are you? / Welcome.", 100.0
+                return "How are you? / Welcome.", 100.0, "dictionary"
 
     # ---------- 5. Dictionary Try 4 — partial phrase / word-by-word ----------
     partial_res, partial_conf = _partial_dict_translate(
         clean_input, src_lang, tgt_lang, HYBRID_DB
     )
     if partial_res is not None:
-        return partial_res, partial_conf
+        return partial_res, partial_conf, "dictionary_partial"
 
     # ---------- 6. Neural fallback ----------
     if hasattr(model, "eval"):
@@ -196,9 +200,21 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     result = re.sub(r"\s+([,.!?])", r"\1", result)
 
     if not result.strip():
-        return "[Model is still training: Please try again later]", confidence
+        return "[Model is still training: Please try again later]", confidence, "neural"
 
     if re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
-        return "[Model is still training: Please try again later]", confidence
+        return "[Model is still training: Please try again later]", confidence, "neural"
 
-    return result, confidence
+    return result, confidence, "neural"
+
+
+def translate(model, vocab, sentence, src_lang, tgt_lang):
+    """Backward-compatible wrapper returning (text, confidence)."""
+    text, confidence, _ = translate_with_source(
+        model=model,
+        vocab=vocab,
+        sentence=sentence,
+        src_lang=src_lang,
+        tgt_lang=tgt_lang,
+    )
+    return text, confidence
