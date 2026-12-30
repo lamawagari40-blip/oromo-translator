@@ -27,8 +27,8 @@ from backend.model import Vocab, Encoder, Attention, Decoder, Seq2Seq
 
 DEVICE = torch.device("cpu")
 
-# Million-entry SQLite dictionary on Hugging Face
-MILLION_DICT_FILE = "hybrid_dict_million.db"
+# Optimized 1.4M-entry SQLite dictionary on Hugging Face
+MILLION_DICT_FILE = "hybrid_dict_optimized_large.db"
 
 
 class _VocabUnpickler(pickle.Unpickler):
@@ -102,9 +102,9 @@ def load_model():
     return model, vocab
 
 
-@st.cache_resource(show_spinner="Loading Dictionary (505,653 entries)...")
+@st.cache_resource(show_spinner="Loading Dictionary (1,395,729 entries)...")
 def load_hybrid_dict():
-    """Download the SQLite million dictionary (fallback: curated JSON)."""
+    """Download the optimized SQLite dictionary (fallback: curated JSON)."""
     try:
         db_path = hf_hub_download(repo_id=HF_MODEL_REPO, filename=MILLION_DICT_FILE)
         return SQLiteDict(db_path)
