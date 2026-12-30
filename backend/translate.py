@@ -1,4 +1,4 @@
-"""Translation pipeline — dictionary first, neural fallback second."""
+"""Translation pipeline — exact dictionary → partial phrase/word dictionary → guarded neural fallback."""
 
 import re
 import torch
@@ -6,36 +6,83 @@ import torch.nn.functional as F
 
 from backend.loaders import load_hybrid_dict, DEVICE
 
-# Common English words to block when target is Afaan Oromoo (Latin script)
+# Common English words to block when target is Afaan Oromoo
 ENGLISH_BLOCKLIST = {
     "the", "and", "of", "to", "in", "is", "are", "was", "were", "be", "been",
     "a", "an", "for", "with", "from", "this", "that", "these", "those",
     "it", "he", "she", "they", "we", "you", "i", "his", "her", "their",
     "not", "no", "yes", "on", "at", "by", "or", "but", "as", "if", "then",
     "will", "can", "have", "has", "had", "do", "does", "did", "sacred",
-    "realistic", "bible", "brothers", "foretold", "certain", "be", "to"
+    "realistic", "bible", "brothers", "foretold", "certain", "organisms",
+    "less", "suffered"
 }
+
+
+def _normalize(text):
+    t = str(text).lower().strip()
+    t = re.sub(r"[^\w\s]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
+    """Translate using phrase (2-3 words) then single-word dictionary lookups.
+
+    Returns (translated_text, confidence) or (None, 0.0) if not enough coverage.
+    """
+    words = clean_input.split()
+    if not words:
+        return None, 0.0
+
+    out_tokens = []
+    hits = 0
+    i = 0
+    n = len(words)
+
+    while i < n:
+        matched = False
+        # Try 3-word, 2-word, then 1-word keys
+        for span in (3, 2, 1):
+            if i + span <= n:
+                chunk = " ".join(words[i:i + span])
+                key = f"{src_lang}|{tgt_lang}|{chunk}"
+                if key in HYBRID_DB:
+                    out_tokens.append(str(HYBRID_DB[key]))
+                    hits += span
+                    i += span
+                    matched = True
+                    break
+        if not matched:
+            # keep unknown word as-is only if it's not trivial punctuation
+            out_tokens.append(words[i])
+            i += 1
+
+    coverage = hits / max(n, 1)
+    if coverage >= 0.4:  # at least 40% of words matched dictionary
+        result = " ".join(out_tokens)
+        result = re.sub(r"\s+", " ", result).strip()
+        # Confidence scaled by coverage (e.g. 40% -> 70%, 100% -> 95%)
+        conf = min(95.0, 50.0 + coverage * 45.0)
+        return result, conf
+
+    return None, 0.0
 
 
 def translate(model, vocab, sentence, src_lang, tgt_lang):
     HYBRID_DB = load_hybrid_dict()
 
     # ---------- 1. Normalize input ----------
-    clean_input = sentence.lower().strip()
-    clean_input = re.sub(r"[^\w\s]", "", clean_input)
-    clean_input = re.sub(r"\s+", " ", clean_input).strip()
+    clean_input = _normalize(sentence)
 
     # ---------- 2. Dictionary Try 1 — exact match ----------
     lookup_key = f"{src_lang}|{tgt_lang}|{clean_input}"
     if lookup_key in HYBRID_DB:
-        return HYBRID_DB[lookup_key], 100.0
+        return str(HYBRID_DB[lookup_key]), 100.0
 
     # ---------- 3. Dictionary Try 2 — article-stripped ----------
-    clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input)
-    clean_no_art = re.sub(r"\s+", " ", clean_no_art).strip()
+    clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input).strip()
     lookup_key_no_art = f"{src_lang}|{tgt_lang}|{clean_no_art}"
     if lookup_key_no_art in HYBRID_DB:
-        return HYBRID_DB[lookup_key_no_art], 100.0
+        return str(HYBRID_DB[lookup_key_no_art]), 100.0
 
     # ---------- 4. Dictionary Try 3 — fuzzy greeting (Oromo only) ----------
     if src_lang == "om":
@@ -47,7 +94,14 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
             elif tgt_lang == "en":
                 return "How are you? / Welcome.", 100.0
 
-    # ---------- 5. Neural fallback ----------
+    # ---------- 5. Dictionary Try 4 — partial phrase / word-by-word ----------
+    partial_res, partial_conf = _partial_dict_translate(
+        clean_input, src_lang, tgt_lang, HYBRID_DB
+    )
+    if partial_res is not None:
+        return partial_res, partial_conf
+
+    # ---------- 6. Neural fallback ----------
     if hasattr(model, "eval"):
         model.eval()
 
@@ -67,7 +121,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         vocab.word2id.get("<2en>", 6),
     }
 
-    # Ban <unk> + wrong script (+ English words when target is Oromo)
     banned_ids = [unk_id]
     for wid, w in vocab.id2word.items():
         if wid in special_ids:
@@ -127,7 +180,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
             if pred_token == eos_id and i > 3:
                 break
 
-    # ---------- 6. Detokenize ----------
     words = []
     for i in trg_indexes[1:]:
         if i == eos_id:
@@ -143,7 +195,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     result = " ".join(words)
     result = re.sub(r"\s+([,.!?])", r"\1", result)
 
-    # ---------- 7. Garbage guards ----------
     if not result.strip():
         return "[Model is still training: Please try again later]", confidence
 
