@@ -1,35 +1,18 @@
-# Autonomous / Multi-Agent Layer
+# Multi-Agent / Orchestrated Layer
 
-The `agents/` package organizes the translation pipeline as a team of specialized agents managed by an orchestrator.
+The `agents/` package organizes Saiko's translation pipeline into modular, specialized agents managed by an orchestrator.
 
-## Agents
+> **Precision note:** This is a modular rule-based + orchestrated multi-agent pipeline (not an LLM autonomous agent system). Each agent has a single responsibility, and `TranslationOrchestrator` routes the request through them in order.
 
-- **LanguageDetectionAgent** — detects Oromoo / Amharic / English
-- **DictionaryAgent** — canonical dictionary lookup (100% confidence on hit)
-- **TranslationAgent** — calls the custom PyTorch model as neural fallback
-- **QualityAgent** — validates confidence, length ratio, and emptiness
-- **EvaluationAgent** — exact match and length-ratio scoring
-- **LanguageTutorAgent** — basic vocabulary/phrase assistance
-
-## Orchestrator
-
-`agents/orchestrator.py` (`TranslationOrchestrator`) runs:
-
-1. Detect language if `auto`
-2. Dictionary Agent
-3. Translation Agent (neural fallback)
-4. Quality Agent
-
-## Package Layout
+## Execution Flow
 
 ```text
-agents/
-├── orchestrator.py
-├── config.py
-├── core/          # base agent, planner, executor, state
-├── specialized/   # domain agents
-├── tools/         # thin tool wrappers
-├── memory/        # short/long/conversation memory
-├── workflows/     # orchestrated workflows
-├── prompts/       # prompt templates
-└── guardrails/    # permissions + validation
+User Input (text, src, tgt)
+   ↓
+TranslationOrchestrator.run()
+   ├── 1. LanguageDetectionAgent  (if src == "auto" or None)
+   ├── 2. DictionaryAgent         (SQLite 505,653 entries → 100% confidence on hit)
+   ├── 3. TranslationAgent        (neural fallback via backend.translate.translate)
+   └── 4. QualityAgent            (confidence threshold 50.0, length ratio 0.3–3.0, non-empty)
+   ↓
+Result dict: {text, confidence, source, ok, reason, src, tgt}
