@@ -1,6 +1,7 @@
 # agents/ — Multi-Agent Translation Layer
 
-Modular AI agent system for the Saiko trilingual translator.
+Modular multi-agent pipeline for the Saiko trilingual translator
+(Afaan Oromoo ↔ Amharic ↔ English).
 
 ## Architecture
 
