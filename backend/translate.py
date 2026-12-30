@@ -52,7 +52,6 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 return "How are you? / Welcome.", 100.0
 
     # ---------- 5. Neural fallback ----------
-    # Ensure dropout is disabled during inference
     if hasattr(model, "eval"):
         model.eval()
 
@@ -60,14 +59,33 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     src_text = f"<2{tgt_lang}> " + " ".join(reversed_words)
     src_tensor = torch.tensor(vocab.encode(src_text)).unsqueeze(0).to(DEVICE)
 
+    # Protect special tokens from script-banning
+    special_ids = {
+        vocab.word2id.get("<pad>", 0),
+        vocab.word2id.get("<sos>", 1),
+        vocab.word2id.get("<eos>", 2),
+        vocab.word2id.get("<unk>", 3),
+        vocab.word2id.get("<2om>", 4),
+        vocab.word2id.get("<2am>", 5),
+        vocab.word2id.get("<2en>", 6),
+    }
+
     # Script-banning mask: block wrong alphabet for the target language
     banned_ids = []
     if tgt_lang == "am":
         for wid, w in vocab.id2word.items():
+            if wid in special_ids:
+                continue
+            if w.startswith("<") and w.endswith(">"):
+                continue
             if re.search(r"[a-zA-Z]", w):
                 banned_ids.append(wid)
     elif tgt_lang in ("en", "om"):
         for wid, w in vocab.id2word.items():
+            if wid in special_ids:
+                continue
+            if w.startswith("<") and w.endswith(">"):
+                continue
             if re.search(r"[\u1200-\u137F]", w):
                 banned_ids.append(wid)
 
@@ -85,9 +103,10 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 trg_tensor, hidden, cell, encoder_outputs
             )
 
-            # Repetition penalty (gentle — avoids destroying normal words)
+            # Gentle repetition penalty (skip special tokens)
             for prev_word in set(trg_indexes):
-                output[0, prev_word] -= 0.5
+                if prev_word not in special_ids:
+                    output[0, prev_word] -= 0.5
 
             # Script-banning mask
             for banned_id in banned_ids:
