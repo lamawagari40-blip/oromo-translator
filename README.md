@@ -10,40 +10,59 @@ A from-scratch PyTorch Neural Machine Translation (NMT) system with a multi-agen
 - 🤖 Model & Dictionary: https://huggingface.co/lwagari/saiko-lstm-model
 - 📊 Dataset: https://huggingface.co/datasets/lwagari/saiko-data
 - 💻 GitHub: https://github.com/lamawagari40-blip/oromo-translator
+- 🎨 Portfolio: https://lamawagari40-blip.github.io/lema-portfolio/
 
 ## 🏗️ Model Architecture
 
 - Type: Sequence-to-Sequence (Seq2Seq)
-- Encoder: 2-Layer Bidirectional LSTM
+- Encoder: 2-Layer Bidirectional LSTM (256 + 256 = 512)
 - Attention: Bahdanau Attention (additive)
-- Decoder: 2-Layer Unidirectional LSTM
+- Decoder: 2-Layer Unidirectional LSTM (256)
 - Vocabulary: 50,004 custom word-level tokens
 - Parameters: 81,391,188 (~81.4M, built from zero)
-- Decoding guards: `<unk>` banning, script-banning mask, repetition/bigram blocking, confidence scoring
+- Decoding guards: `<unk>` banning, script-banning mask, English-block for Oromo, gentle repetition penalty, bigram blocking, confidence scoring
 
 ## 📊 Data Engineering
 
-- Cleaned aligned pairs: **1,505,233** (from 1,652,398 raw aligned pairs after removing 147,165 noisy/`<unk>` pairs)
+- Raw aligned pairs: 1,652,398
+- Noisy / `<unk>` pairs removed: 147,165
+- Cleaned aligned pairs: **1,505,233**
 - Sources: MT560 (Hugging Face), HornMT, English-Pivot synthesis
 - Cleaning: ftfy Unicode normalization, HTML/URL/emoji/verse-number removal, deduplication, digit-ratio filter, length-ratio filtering
+- Routing tag distribution: `<2en>` 752,833 · `<2am>` 607,880 · `<2om>` 144,520
 
 ## 🤖 Multi-Agent Layer (`agents/`)
 
 - Language Detection Agent (Amharic Ethiopic, Oromo patterns, English + Latin transliteration hints)
-- Dictionary Agent (505,653 aligned entries)
+- Dictionary Agent (1,395,729 aligned entries)
 - Translation Agent (custom PyTorch Seq2Seq neural fallback)
-- Quality Agent (confidence threshold + length-ratio check)
+- Quality Agent (confidence threshold 50.0, length ratio 0.3–3.0)
 - Evaluation Agent
 - Language Tutor Agent
 - Orchestrator (`TranslationOrchestrator`) coordinating detection → dictionary → neural → quality
 
-## 📚 Hybrid Dictionary
+## 📚 Hybrid Dictionary (Optimized)
 
-- **505,653 aligned entries** stored in SQLite (`hybrid_dict_million.db`, 147 MB) on Hugging Face
+- **1,395,729 aligned entries** stored in SQLite (`hybrid_dict_optimized_large.db`, ~434.6 MB) on Hugging Face
+- Built from an initial **1,932,024-entry** mined DB, filtered to sentences ≤ 20 words for fast Streamlit Cloud boot
 - Covers 6 directions: `om|en`, `en|om`, `am|en`, `en|am`, `om|am`, `am|om`
-- Includes 42,739 curated entries + 34,932 English-pivot `om↔am` pairs + everyday phrasebook + cleaned corpus pairs
-- Disk-backed `SQLiteDict` loader (memory-safe for Streamlit Cloud)
+- Includes:
+  - 42,739 curated canonical entries
+  - 117,622 English-pivot `om↔am` pairs
+  - MT560 Oromo–English + Amharic–English pairs (forward + reverse)
+  - Curated everyday conversational phrasebook
+- Memory-safe disk-backed `SQLiteDict` loader (`backend/loaders.py`)
 - Robustness: 200/200 = 100% on case/punctuation perturbation tests
+
+### Dictionary Example (`eg`)
+
+| Direction | Input | Output | Confidence | Source |
+|---|---|---|---|---|
+| `en → om` | `The children are playing outside` | `Ijoolleen ala tapha jiru` | `100.0%` | `dictionary` |
+| `en → om` | `I drink water` | `Ani bishaan nan dhuga` | `100.0%` | `dictionary` |
+| `om → en` | `Ani bishaan nan dhuga` | `I drink water` | `100.0%` | `dictionary` |
+| `en → am` | `The man is in the house` | `ሰውየው በቤት ውስጥ ነው` | `100.0%` | `dictionary` |
+| `en → am` | `I like to drink coffee` | `ቡና መጠጣት እወዳለሁ` | `100.0%` | `dictionary` |
 
 ## 📁 Repository Structure
 
