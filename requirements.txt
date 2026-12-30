@@ -1,4 +1,6 @@
 streamlit
 torch
 huggingface_hub
-transformers
+numpy
+pandas
+ftfy
