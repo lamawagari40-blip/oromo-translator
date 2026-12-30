@@ -1,4 +1,4 @@
-"""Frontend components — hero, translation UI, footer."""
+"""Frontend components — hero, translation UI with execution report, footer."""
 
 import streamlit as st
 
@@ -74,20 +74,38 @@ def render_translator(model, vocab):
                     source = agent_result.get("source", "unknown")
                     ok = agent_result.get("ok", True)
                     reason = agent_result.get("reason", "")
+                    meta = agent_result.get("meta", {})
 
-                    st.success(result)
+                    if source == "failed":
+                        st.error(result)
+                    else:
+                        st.success(result)
 
                     if src == "auto":
                         st.caption(f"Detected language: {LANG_NAME.get(detected_src, detected_src)}")
 
                     st.caption(f"Confidence: {confidence:.1f}%")
-                    st.caption(f"Agent source: {source}")
+                    st.caption(f"Translation engine: {source}")
 
-                    if source == "neural" and not ok:
+                    # Quality / fallback warning
+                    if source == "neural_model" and not ok:
                         st.warning(
                             f"Neural model is still training ({reason}). "
                             "Dictionary translations are 100% accurate."
                         )
+                    elif source == "failed":
+                        st.error(
+                            f"Translation failed ({reason}). Please try a different sentence."
+                        )
+
+                    # Execution report (professional metadata)
+                    with st.expander("🔍 Translation execution report"):
+                        st.write(f"**Direction:** {meta.get('direction', f'{detected_src}->{tgt}')}")
+                        st.write(f"**Engine:** {meta.get('engine', source)}")
+                        st.write(f"**Dictionary match:** {meta.get('dictionary_match', False)}")
+                        st.write(f"**Model invoked:** {meta.get('model_invoked', False)}")
+                        st.write(f"**Inference latency:** {meta.get('inference_ms', 0.0)} ms")
+                        st.write(f"**Quality check:** {'OK' if ok else reason}")
 
                     add_recent(detected_src, tgt, text, result, confidence)
                     with st.expander("📋 Copy output"):
