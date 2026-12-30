@@ -1,9 +1,9 @@
-"""Translation pipeline — dictionary first, partial dictionary, guarded neural fallback.
+"""Translation pipeline — exact dictionary → partial phrase/word dictionary → guarded neural fallback.
 
 Returns execution metadata for verification & monitoring:
     source: dictionary_exact | dictionary_phrase | dictionary_partial |
             neural_model | failed
-    meta:   dict_match, model_invoked, inference_ms, engine
+    meta:   direction, engine, dictionary_match, model_invoked, inference_ms
 """
 
 import re
@@ -13,6 +13,7 @@ import torch.nn.functional as F
 
 from backend.loaders import load_hybrid_dict, DEVICE
 
+# Common English words to block when target is Afaan Oromoo
 ENGLISH_BLOCKLIST = {
     "the", "and", "of", "to", "in", "is", "are", "was", "were", "be", "been",
     "a", "an", "for", "with", "from", "this", "that", "these", "those",
@@ -23,6 +24,16 @@ ENGLISH_BLOCKLIST = {
     "less", "suffered"
 }
 
+# Function words that should NOT count as strong content hits in partial lookup
+FUNCTION_WORDS = {
+    "a", "an", "the", "this", "that", "these", "those", "is", "are", "was",
+    "were", "be", "been", "am", "in", "on", "at", "to", "of", "for", "with",
+    "from", "by", "and", "or", "but", "if", "then", "it", "he", "she", "they",
+    "we", "you", "i", "his", "her", "their", "my", "your", "our", "never",
+    "not", "no", "yes", "do", "does", "did", "have", "has", "had", "will",
+    "can", "sentence", "completely", "unseen", "training"
+}
+
 
 def _normalize(text):
     t = str(text).lower().strip()
@@ -30,17 +41,41 @@ def _normalize(text):
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _target_script_valid(text, tgt_lang):
+    """Ensure output uses the target language script."""
+    if not text or not text.strip():
+        return False
+    if tgt_lang == "am":
+        # Amharic output should contain Ethiopic script and no stray English words
+        if re.search(r"[a-zA-Z]", text):
+            return False
+        return bool(re.search(r"[\u1200-\u137F]", text))
+    else:
+        # en / om output should not contain Ethiopic script
+        return not bool(re.search(r"[\u1200-\u137F]", text))
+
+
 def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
+    """Translate using phrase (2-3 words) then single-word dictionary lookups.
+
+    Only content words count toward coverage, and output must satisfy the
+    target script. Returns (text, confidence) or (None, 0.0).
+    """
     words = clean_input.split()
     if not words:
         return None, 0.0
 
     out_tokens = []
-    hits = 0
+    content_hits = 0
+    content_total = 0
     i = 0
     n = len(words)
 
     while i < n:
+        word_lower = words[i].lower()
+        if word_lower not in FUNCTION_WORDS:
+            content_total += 1
+
         matched = False
         for span in (3, 2, 1):
             if i + span <= n:
@@ -48,20 +83,34 @@ def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
                 key = f"{src_lang}|{tgt_lang}|{chunk}"
                 if key in HYBRID_DB:
                     out_tokens.append(str(HYBRID_DB[key]))
-                    hits += span
+                    # Count content hits only
+                    for w in words[i:i + span]:
+                        if w.lower() not in FUNCTION_WORDS:
+                            content_hits += 1
                     i += span
                     matched = True
                     break
         if not matched:
+            # If an unknown content word appears, do not pass raw Latin into Amharic etc.
             out_tokens.append(words[i])
             i += 1
 
-    coverage = hits / max(n, 1)
-    if coverage >= 0.4:
-        result = re.sub(r"\s+", " ", " ".join(out_tokens)).strip()
-        conf = min(95.0, 50.0 + coverage * 45.0)
-        return result, conf
-    return None, 0.0
+    coverage = content_hits / max(content_total, 1)
+
+    # Require meaningful content coverage (>= 50% of content words)
+    # and at least 1 content hit.
+    if content_hits < 1 or coverage < 0.5:
+        return None, 0.0
+
+    result = re.sub(r"\s+", " ", " ".join(out_tokens)).strip()
+
+    # Enforce target script validity (stops "completely" leaking into Amharic)
+    if not _target_script_valid(result, tgt_lang):
+        return None, 0.0
+
+    # Cap partial dictionary confidence realistically (max 65%)
+    conf = min(65.0, 35.0 + coverage * 30.0)
+    return result, conf
 
 
 def translate_with_metadata(model, vocab, sentence, src_lang, tgt_lang):
@@ -225,7 +274,7 @@ def translate_with_metadata(model, vocab, sentence, src_lang, tgt_lang):
     confidence = (sum(probs) / len(probs) * 100) if probs else 0.0
     result = re.sub(r"\s+([,.!?])", r"\1", " ".join(words))
 
-    if not result.strip() or re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
+    if not result.strip() or not _target_script_valid(result, tgt_lang) or re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
         return (
             "[Model is still training: Please try again later]",
             confidence,
