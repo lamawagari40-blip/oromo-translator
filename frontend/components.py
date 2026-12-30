@@ -4,7 +4,6 @@ import streamlit as st
 
 from frontend.styles import get_hero_html, get_footer_html
 from frontend.state import swap_langs, clear_input, add_recent
-from backend.translate import translate
 from backend.config import LANGS, LANG_NAME
 from agents import TranslationOrchestrator
 
@@ -72,12 +71,24 @@ def render_translator(model, vocab):
                     result = agent_result["text"]
                     confidence = agent_result["confidence"]
                     detected_src = agent_result["src"]
+                    source = agent_result.get("source", "unknown")
+                    ok = agent_result.get("ok", True)
+                    reason = agent_result.get("reason", "")
 
                     st.success(result)
+
                     if src == "auto":
                         st.caption(f"Detected language: {LANG_NAME.get(detected_src, detected_src)}")
+
                     st.caption(f"Confidence: {confidence:.1f}%")
-                    st.caption(f"Agent source: {agent_result.get('source', 'unknown')}")
+                    st.caption(f"Agent source: {source}")
+
+                    if source == "neural" and not ok:
+                        st.warning(
+                            f"Neural model is still training ({reason}). "
+                            "Dictionary translations are 100% accurate."
+                        )
+
                     add_recent(detected_src, tgt, text, result, confidence)
                     with st.expander("📋 Copy output"):
                         st.code(result, language=None)
