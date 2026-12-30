@@ -51,24 +51,19 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
     unk_id = vocab.word2id.get("<unk>", 3)
 
     special_ids = {
-        pad_id,
-        sos_id,
-        eos_id,
-        unk_id,
+        pad_id, sos_id, eos_id, unk_id,
         vocab.word2id.get("<2om>", 4),
         vocab.word2id.get("<2am>", 5),
         vocab.word2id.get("<2en>", 6),
     }
 
-    # Script-banning mask + ban <unk> generation
-    banned_ids = [unk_id]  # force model to choose real words, not <unk>
-
+    # Ban <unk> generation + wrong script
+    banned_ids = [unk_id]
     for wid, w in vocab.id2word.items():
         if wid in special_ids:
             continue
         if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
             continue
-
         if tgt_lang == "am":
             if re.search(r"[a-zA-Z]", str(w)):
                 banned_ids.append(wid)
@@ -83,6 +78,7 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
 
         trg_indexes = [sos_id]
         probs = []
+        seen_bigrams = set()
 
         for i in range(20):
             trg_tensor = torch.tensor([trg_indexes[-1]]).to(DEVICE)
@@ -90,24 +86,34 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 trg_tensor, hidden, cell, encoder_outputs
             )
 
-            # Gentle repetition penalty
+            # Repetition penalty (skip special tokens)
             for prev_word in set(trg_indexes):
                 if prev_word not in special_ids:
-                    output[0, prev_word] -= 0.5
+                    output[0, prev_word] -= 1.0
 
-            # Apply script-banning + unk-banning mask
+            # Block repeated bigrams (prevents "ሰው ሰው" / "the the" loops)
+            if trg_indexes:
+                last_tok = trg_indexes[-1]
+                for (a, b) in seen_bigrams:
+                    if a == last_tok:
+                        output[0, b] = -99999.0
+
+            # Apply script + unk bans
             for banned_id in banned_ids:
                 output[0, banned_id] = -99999.0
 
             prob_dist = F.softmax(output, dim=1)
             pred_token = output.argmax(1).item()
             probs.append(prob_dist[0, pred_token].item())
+
+            if trg_indexes:
+                seen_bigrams.add((trg_indexes[-1], pred_token))
             trg_indexes.append(pred_token)
 
             if pred_token == eos_id and i > 3:
                 break
 
-    # ---------- 6. Detokenize + spacing fix ----------
+    # ---------- 6. Detokenize ----------
     words = []
     for i in trg_indexes[1:]:
         if i == eos_id:
