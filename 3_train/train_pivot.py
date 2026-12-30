@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 from torch.nn.utils.rnn import pad_sequence
-from huggingface_hub import hf_hub_download
+from huggingface_hub import hf_hub_download, HfApi
 
 from backend.model import Vocab, Encoder, Attention, Decoder, Seq2Seq
 from backend.config import (
@@ -23,7 +23,8 @@ from .trainer import train_one_epoch
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-DATASET_FILE = "lstm_trilingual_data.pkl"
+# Use cleaned dataset uploaded to Hugging Face
+DATASET_FILE = "lstm_trilingual_data_clean.pkl"
 LIGHT_FILE = "lstm_trilingual.pt"
 HEAVY_FILE = "kaggle_checkpoint.pt"
 EPOCHS = 10
@@ -33,8 +34,10 @@ BATCH_SIZE = 64
 class TrilingualDataset(Dataset):
     def __init__(self, src, tgt):
         self.src, self.tgt = src, tgt
+
     def __len__(self):
         return len(self.src)
+
     def __getitem__(self, idx):
         return torch.tensor(self.src[idx]), torch.tensor(self.tgt[idx])
 
@@ -51,7 +54,9 @@ def main():
     print(f"Using device: {DEVICE}")
 
     # 1. dataset
-    data_path = hf_hub_download(HF_DATA_REPO, DATASET_FILE, repo_type="dataset")
+    data_path = hf_hub_download(
+        HF_DATA_REPO, DATASET_FILE, repo_type="dataset"
+    )
     with open(data_path, "rb") as f:
         data = pickle.load(f)
 
@@ -84,17 +89,25 @@ def main():
         optimizer.load_state_dict(ck["optimizer_state_dict"])
         start_epoch = ck.get("epoch", 1)
         best_loss = ck.get("best_loss", float("inf"))
-        print(f"Resumed: epoch={start_epoch} batch={ck.get('batch')} best={best_loss:.4f}")
+        print(
+            f"Resumed: epoch={start_epoch} "
+            f"batch={ck.get('batch')} best={best_loss:.4f}"
+        )
     except Exception as e:
         print(f"Heavy checkpoint not available ({e}) — starting fresh.")
 
     # 4. train
+    api = HfApi()
     for epoch in range(start_epoch, EPOCHS + 1):
         avg_loss, best_loss = train_one_epoch(
             model, loader, optimizer, criterion, DEVICE, epoch,
+            api=api, repo_id=HF_MODEL_REPO,
             best_loss=best_loss,
         )
-        print(f"Epoch {epoch}: avg_loss={avg_loss:.4f} | best_loss={best_loss:.4f}")
+        print(
+            f"Epoch {epoch}: avg_loss={avg_loss:.4f} "
+            f"| best_loss={best_loss:.4f}"
+        )
 
 
 if __name__ == "__main__":
