@@ -6,6 +6,16 @@ import torch.nn.functional as F
 
 from backend.loaders import load_hybrid_dict, DEVICE
 
+# Common English words to block when target is Afaan Oromoo (Latin script)
+ENGLISH_BLOCKLIST = {
+    "the", "and", "of", "to", "in", "is", "are", "was", "were", "be", "been",
+    "a", "an", "for", "with", "from", "this", "that", "these", "those",
+    "it", "he", "she", "they", "we", "you", "i", "his", "her", "their",
+    "not", "no", "yes", "on", "at", "by", "or", "but", "as", "if", "then",
+    "will", "can", "have", "has", "had", "do", "does", "did", "sacred",
+    "realistic", "bible", "brothers", "foretold", "certain", "be", "to"
+}
+
 
 def translate(model, vocab, sentence, src_lang, tgt_lang):
     HYBRID_DB = load_hybrid_dict()
@@ -57,18 +67,25 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
         vocab.word2id.get("<2en>", 6),
     }
 
-    # Ban <unk> generation + wrong script
+    # Ban <unk> + wrong script (+ English words when target is Oromo)
     banned_ids = [unk_id]
     for wid, w in vocab.id2word.items():
         if wid in special_ids:
             continue
-        if isinstance(w, str) and w.startswith("<") and w.endswith(">"):
+        w_str = str(w)
+        if w_str.startswith("<") and w_str.endswith(">"):
             continue
+
         if tgt_lang == "am":
-            if re.search(r"[a-zA-Z]", str(w)):
+            if re.search(r"[a-zA-Z]", w_str):
                 banned_ids.append(wid)
-        elif tgt_lang in ("en", "om"):
-            if re.search(r"[\u1200-\u137F]", str(w)):
+        elif tgt_lang == "en":
+            if re.search(r"[\u1200-\u137F]", w_str):
+                banned_ids.append(wid)
+        elif tgt_lang == "om":
+            if re.search(r"[\u1200-\u137F]", w_str):
+                banned_ids.append(wid)
+            if w_str.lower() in ENGLISH_BLOCKLIST:
                 banned_ids.append(wid)
 
     with torch.no_grad():
@@ -86,19 +103,16 @@ def translate(model, vocab, sentence, src_lang, tgt_lang):
                 trg_tensor, hidden, cell, encoder_outputs
             )
 
-            # Repetition penalty (skip special tokens)
             for prev_word in set(trg_indexes):
                 if prev_word not in special_ids:
-                    output[0, prev_word] -= 1.0
+                    output[0, prev_word] -= 0.5
 
-            # Block repeated bigrams (prevents "ሰው ሰው" / "the the" loops)
             if trg_indexes:
                 last_tok = trg_indexes[-1]
                 for (a, b) in seen_bigrams:
                     if a == last_tok:
                         output[0, b] = -99999.0
 
-            # Apply script + unk bans
             for banned_id in banned_ids:
                 output[0, banned_id] = -99999.0
 
