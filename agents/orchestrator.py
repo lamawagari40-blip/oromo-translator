@@ -22,11 +22,12 @@ class TranslationOrchestrator:
                 "confidence": 100.0,
                 "source": "dictionary",
                 "ok": True,
+                "reason": "OK",
                 "src": src,
                 "tgt": tgt,
             }
 
-        translated, confidence = self.translator.translate(
+        translated, confidence, source = self.translator.translate(
             model=model,
             vocab=vocab,
             text=text,
@@ -39,7 +40,7 @@ class TranslationOrchestrator:
         return {
             "text": translated,
             "confidence": confidence,
-            "source": "neural",
+            "source": source,
             "ok": ok,
             "reason": reason,
             "src": src,
