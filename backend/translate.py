@@ -1,12 +1,18 @@
-"""Translation pipeline — exact dictionary → partial phrase/word dictionary → guarded neural fallback."""
+"""Translation pipeline — dictionary first, partial dictionary, guarded neural fallback.
+
+Returns execution metadata for verification & monitoring:
+    source: dictionary_exact | dictionary_phrase | dictionary_partial |
+            neural_model | failed
+    meta:   dict_match, model_invoked, inference_ms, engine
+"""
 
 import re
+import time
 import torch
 import torch.nn.functional as F
 
 from backend.loaders import load_hybrid_dict, DEVICE
 
-# Common English words to block when target is Afaan Oromoo
 ENGLISH_BLOCKLIST = {
     "the", "and", "of", "to", "in", "is", "are", "was", "were", "be", "been",
     "a", "an", "for", "with", "from", "this", "that", "these", "those",
@@ -25,10 +31,6 @@ def _normalize(text):
 
 
 def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
-    """Translate using phrase (2-3 words) then single-word dictionary lookups.
-
-    Returns (translated_text, confidence) or (None, 0.0) if not enough coverage.
-    """
     words = clean_input.split()
     if not words:
         return None, 0.0
@@ -40,7 +42,6 @@ def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
 
     while i < n:
         matched = False
-        # Try 3-word, 2-word, then 1-word keys
         for span in (3, 2, 1):
             if i + span <= n:
                 chunk = " ".join(words[i:i + span])
@@ -56,56 +57,82 @@ def _partial_dict_translate(clean_input, src_lang, tgt_lang, HYBRID_DB):
             i += 1
 
     coverage = hits / max(n, 1)
-    if coverage >= 0.4:  # at least 40% of words matched dictionary
-        result = " ".join(out_tokens)
-        result = re.sub(r"\s+", " ", result).strip()
+    if coverage >= 0.4:
+        result = re.sub(r"\s+", " ", " ".join(out_tokens)).strip()
         conf = min(95.0, 50.0 + coverage * 45.0)
         return result, conf
-
     return None, 0.0
 
 
-def translate_with_source(model, vocab, sentence, src_lang, tgt_lang):
-    """Translate one sentence and also return the source label.
-
-    Returns:
-        (result_text, confidence_percent, source_label)
-        source_label ∈ {"dictionary", "dictionary_partial", "neural"}
-    """
+def translate_with_metadata(model, vocab, sentence, src_lang, tgt_lang):
+    """Translate and return (text, confidence, source, metadata)."""
+    t0 = time.perf_counter()
     HYBRID_DB = load_hybrid_dict()
-
-    # ---------- 1. Normalize input ----------
     clean_input = _normalize(sentence)
 
-    # ---------- 2. Dictionary Try 1 — exact match ----------
+    def _meta(dict_match, model_invoked, engine):
+        return {
+            "direction": f"{src_lang}->{tgt_lang}",
+            "engine": engine,
+            "dictionary_match": bool(dict_match),
+            "model_invoked": bool(model_invoked),
+            "inference_ms": round((time.perf_counter() - t0) * 1000, 2),
+        }
+
+    # 1. Exact dictionary
     lookup_key = f"{src_lang}|{tgt_lang}|{clean_input}"
     if lookup_key in HYBRID_DB:
-        return str(HYBRID_DB[lookup_key]), 100.0, "dictionary"
+        return (
+            str(HYBRID_DB[lookup_key]),
+            100.0,
+            "dictionary_exact",
+            _meta(True, False, "dictionary"),
+        )
 
-    # ---------- 3. Dictionary Try 2 — article-stripped ----------
+    # 2. Article-stripped dictionary
     clean_no_art = re.sub(r"\b(a|an|the)\b ", "", clean_input).strip()
     lookup_key_no_art = f"{src_lang}|{tgt_lang}|{clean_no_art}"
     if lookup_key_no_art in HYBRID_DB:
-        return str(HYBRID_DB[lookup_key_no_art]), 100.0, "dictionary"
+        return (
+            str(HYBRID_DB[lookup_key_no_art]),
+            100.0,
+            "dictionary_phrase",
+            _meta(True, False, "dictionary"),
+        )
 
-    # ---------- 4. Dictionary Try 3 — fuzzy greeting (Oromo only) ----------
+    # 3. Fuzzy Oromo greeting
     if src_lang == "om":
         if (clean_input.startswith("akkam")
                 or "nagaa" in clean_input
                 or "baga nagaan" in clean_input):
             if tgt_lang == "am":
-                return "እንዴት ነው? / እንኳን ደህና መጡ።", 100.0, "dictionary"
+                return (
+                    "እንዴት ነው? / እንኳን ደህና መጡ።",
+                    100.0,
+                    "dictionary_phrase",
+                    _meta(True, False, "dictionary"),
+                )
             elif tgt_lang == "en":
-                return "How are you? / Welcome.", 100.0, "dictionary"
+                return (
+                    "How are you? / Welcome.",
+                    100.0,
+                    "dictionary_phrase",
+                    _meta(True, False, "dictionary"),
+                )
 
-    # ---------- 5. Dictionary Try 4 — partial phrase / word-by-word ----------
+    # 4. Partial phrase / word dictionary
     partial_res, partial_conf = _partial_dict_translate(
         clean_input, src_lang, tgt_lang, HYBRID_DB
     )
     if partial_res is not None:
-        return partial_res, partial_conf, "dictionary_partial"
+        return (
+            partial_res,
+            partial_conf,
+            "dictionary_partial",
+            _meta(True, False, "dictionary_partial"),
+        )
 
-    # ---------- 6. Neural fallback ----------
+    # 5. Neural model fallback
     if hasattr(model, "eval"):
         model.eval()
 
@@ -196,21 +223,34 @@ def translate_with_source(model, vocab, sentence, src_lang, tgt_lang):
         words.append(word)
 
     confidence = (sum(probs) / len(probs) * 100) if probs else 0.0
-    result = " ".join(words)
-    result = re.sub(r"\s+([,.!?])", r"\1", result)
+    result = re.sub(r"\s+([,.!?])", r"\1", " ".join(words))
 
-    if not result.strip():
-        return "[Model is still training: Please try again later]", confidence, "neural"
+    if not result.strip() or re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
+        return (
+            "[Model is still training: Please try again later]",
+            confidence,
+            "failed",
+            _meta(False, True, "neural_model"),
+        )
 
-    if re.search(r"([^a-zA-Z0-9\s])\1{2,}", result):
-        return "[Model is still training: Please try again later]", confidence, "neural"
+    return result, confidence, "neural_model", _meta(False, True, "neural_model")
 
-    return result, confidence, "neural"
+
+def translate_with_source(model, vocab, sentence, src_lang, tgt_lang):
+    """Backward-compatible wrapper returning (text, confidence, source)."""
+    text, confidence, source, _ = translate_with_metadata(
+        model=model,
+        vocab=vocab,
+        sentence=sentence,
+        src_lang=src_lang,
+        tgt_lang=tgt_lang,
+    )
+    return text, confidence, source
 
 
 def translate(model, vocab, sentence, src_lang, tgt_lang):
     """Backward-compatible wrapper returning (text, confidence)."""
-    text, confidence, _ = translate_with_source(
+    text, confidence, _, _ = translate_with_metadata(
         model=model,
         vocab=vocab,
         sentence=sentence,
