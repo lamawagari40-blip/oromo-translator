@@ -1,4 +1,4 @@
-"""Integration tests — checks that core modules connect properly."""
+"""Integration tests — verifies core modules, pipeline folders, and professional assets."""
 
 from pathlib import Path
 
@@ -27,10 +27,49 @@ def test_pipeline_folders_exist():
         "backend",
         "frontend",
         "static",
+        "tests",
+        "docs",
+        "artifacts",
     ]:
         assert Path(folder).exists(), f"Missing folder: {folder}"
 
 
-def test_docs_and_tests_exist():
-    assert Path("tests").exists()
-    assert Path("docs").exists()
+def test_professional_assets_exist():
+    for f in [
+        "5_serve/monitoring.py",
+        "4_evaluate/fallback_evaluation.py",
+        "docs/fallback_architecture.md",
+        "docs/confidence_methodology.md",
+        "docs/evaluation_protocol.md",
+        "tests/test_neural_fallback.py",
+        "tests/test_dictionary.py",
+        "tests/test_confidence.py",
+        "tests/test_error_handling.py",
+        "tests/test_model_loading.py",
+        "tests/test_translation_pipeline.py",
+    ]:
+        assert Path(f).exists(), f"Missing professional asset: {f}"
+
+
+def test_core_backend_files_exist():
+    for f in [
+        "backend/config.py",
+        "backend/model.py",
+        "backend/loaders.py",
+        "backend/translate.py",
+    ]:
+        assert Path(f).exists(), f"Missing backend file: {f}"
+
+
+def test_core_agent_files_exist():
+    for f in [
+        "agents/__init__.py",
+        "agents/orchestrator.py",
+        "agents/config.py",
+        "agents/dictionary_agent.py",
+        "agents/language_detection_agent.py",
+        "agents/translation_agent.py",
+        "agents/quality_agent.py",
+        "agents/evaluation_agent.py",
+    ]:
+        assert Path(f).exists(), f"Missing agent file: {f}"
