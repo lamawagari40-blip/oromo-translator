@@ -102,7 +102,7 @@ def load_model():
     return model, vocab
 
 
-@st.cache_resource(show_spinner="Loading Dictionary (478,457 entries)...")
+@st.cache_resource(show_spinner="Loading Dictionary (505,653 entries)...")
 def load_hybrid_dict():
     """Download the SQLite million dictionary (fallback: curated JSON)."""
     try:
