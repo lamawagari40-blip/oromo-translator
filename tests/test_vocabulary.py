@@ -1,12 +1,9 @@
 """Tests for the custom Vocab class."""
 
-import sys
-from pathlib import Path
+import importlib
 
-# Make 2_preprocess/tokenization importable
-sys.path.insert(0, str(Path("2_preprocess/tokenization").resolve()))
-
-from vocabulary import Vocab
+_vocab_mod = importlib.import_module("2_preprocess.tokenization.vocabulary")
+Vocab = _vocab_mod.Vocab
 
 
 def test_vocab_specials():
