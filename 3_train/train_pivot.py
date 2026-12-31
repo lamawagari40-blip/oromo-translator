@@ -20,6 +20,7 @@ from backend.config import (
 from .loss import get_criterion
 from .optimizer import get_optimizer
 from .trainer import train_one_epoch
+from .validation import make_val_loader
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -29,6 +30,7 @@ LIGHT_FILE = "lstm_trilingual.pt"
 HEAVY_FILE = "kaggle_checkpoint.pt"
 EPOCHS = 10
 BATCH_SIZE = 64
+VAL_RATIO = 0.05
 
 
 class TrilingualDataset(Dataset):
@@ -71,6 +73,12 @@ def main():
         collate_fn=collate_fn,
     )
 
+    # 5% held-out validation loader
+    val_loader = make_val_loader(
+        src, tgt, batch_size=BATCH_SIZE, val_ratio=VAL_RATIO, seed=42
+    )
+    print(f"Train batches: {len(loader)} | Val batches: {len(val_loader)}")
+
     # 2. model
     attn = Attention(HID_DIM, HID_DIM)
     enc = Encoder(INPUT_DIM, EMB_DIM, HID_DIM, HID_DIM, DROPOUT)
@@ -99,13 +107,15 @@ def main():
     # 4. train
     api = HfApi()
     for epoch in range(start_epoch, EPOCHS + 1):
-        avg_loss, best_loss = train_one_epoch(
+        avg_loss, best_loss, val_loss = train_one_epoch(
             model, loader, optimizer, criterion, DEVICE, epoch,
+            val_loader=val_loader,
             api=api, repo_id=HF_MODEL_REPO,
             best_loss=best_loss,
         )
         print(
             f"Epoch {epoch}: avg_loss={avg_loss:.4f} "
+            f"| val_loss={val_loss:.4f} "
             f"| best_loss={best_loss:.4f}"
         )
 
