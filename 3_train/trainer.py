@@ -1,12 +1,5 @@
-"""Training loop — Seq2Seq with teacher forcing, gradient clipping, Smart Save.
-
-Matches the actual training run:
-    - Adam 1e-4
-    - Batch 64
-    - Teacher forcing decay: max(0.2, 0.4 - 0.05 * epoch)
-    - Gradient clipping: 1.0
-    - Cross-Entropy (ignore_index=0)
-    - Dual checkpoints (light + heavy) + Smart Save
+"""Training loop — Seq2Seq with teacher forcing, gradient clipping, Smart Save,
+and 5% held-out validation loss tracking.
 """
 
 import torch
@@ -15,6 +8,7 @@ import torch.nn as nn
 from .loss import get_criterion, compute_loss
 from .optimizer import get_optimizer
 from .checkpoint import smart_save
+from .validation import validation_loss
 
 
 def tf_ratio_for_epoch(epoch):
@@ -23,8 +17,14 @@ def tf_ratio_for_epoch(epoch):
 
 
 def train_one_epoch(model, loader, optimizer, criterion, device, epoch,
-                    api=None, repo_id=None, best_loss=float("inf")):
-    """Train for one full epoch. Returns (avg_loss, best_loss)."""
+                    val_loader=None, api=None, repo_id=None,
+                    best_loss=float("inf")):
+    """Train for one full epoch.
+
+    Returns:
+        (avg_train_loss, best_loss, val_loss)
+        val_loss is NaN if no val_loader was provided.
+    """
     model.train()
     tf_ratio = tf_ratio_for_epoch(epoch)
     epoch_loss = 0.0
@@ -64,4 +64,13 @@ def train_one_epoch(model, loader, optimizer, criterion, device, epoch,
 
     avg_loss = epoch_loss / max(n_batches, 1)
     print(f"--- Epoch {epoch} Complete | Average Loss: {avg_loss:.4f} ---")
-    return avg_loss, best_loss
+
+    # --- 5% held-out validation loss ---
+    if val_loader is not None:
+        val_loss = validation_loss(model, val_loader, criterion, device)
+        print(f"--- Epoch {epoch} | Val Loss: {val_loss:.4f} ---")
+    else:
+        val_loss = float("nan")
+        print(f"--- Epoch {epoch} | Val Loss: skipped (no val_loader) ---")
+
+    return avg_loss, best_loss, val_loss
